@@ -9,25 +9,19 @@ import type {
 } from '../shared/types';
 import { LocalStore, StoreError } from './store';
 
-function readJsonBody<T>(req: IncomingMessage): Promise<T> {
-  return new Promise((resolve, reject) => {
-    let raw = '';
-    req.on('data', (chunk) => {
-      raw += chunk;
-    });
-    req.on('end', () => {
-      if (!raw.trim()) {
-        reject(new StoreError(400, 'Request body is required'));
-        return;
-      }
-      try {
-        resolve(JSON.parse(raw) as T);
-      } catch {
-        reject(new StoreError(400, 'Invalid JSON body'));
-      }
-    });
-    req.on('error', reject);
-  });
+async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
+  let raw = '';
+  for await (const chunk of req) {
+    raw += chunk;
+  }
+  if (!raw.trim()) {
+    throw new StoreError(400, 'Request body is required');
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new StoreError(400, 'Invalid JSON body');
+  }
 }
 
 function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {

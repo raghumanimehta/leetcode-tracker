@@ -82,12 +82,19 @@ export class LocalStore {
   }
 
   private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
-    const next = this.writeQueue.then(task, task);
-    this.writeQueue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    const prev = this.writeQueue;
+    const result = (async () => {
+      await prev;
+      return task();
+    })();
+    this.writeQueue = (async () => {
+      try {
+        await result;
+      } catch {
+        // Keep queue unblocked if a write fails
+      }
+    })();
+    return result;
   }
 
   private async readProblemsFile(): Promise<ProblemsMap> {

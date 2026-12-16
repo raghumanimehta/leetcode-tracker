@@ -7,17 +7,23 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([
-      fetch('/api/problems').then((r) => r.json() as Promise<ProblemsMap>),
-      fetch('/api/study-plans').then((r) => r.json() as Promise<StudyPlan[]>),
-    ])
-      .then(([problems, plans]) => {
+    async function load() {
+      try {
+        const [problemsRes, plansRes] = await Promise.all([
+          fetch('/api/problems'),
+          fetch('/api/study-plans'),
+        ]);
+        const [problems, plans] = await Promise.all([
+          problemsRes.json() as Promise<ProblemsMap>,
+          plansRes.json() as Promise<StudyPlan[]>,
+        ]);
         setProblemCount(Object.keys(problems).length);
         setPlanCount(plans.length);
-      })
-      .catch((err: unknown) => {
+      } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Failed to reach API');
-      });
+      }
+    }
+    void load();
   }, []);
 
   return (

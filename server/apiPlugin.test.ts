@@ -1,8 +1,8 @@
-import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { localApiPlugin } from './apiPlugin';
@@ -19,7 +19,11 @@ function dispatch(
   payload?: unknown,
 ): Promise<TestResponse> {
   return new Promise((resolve, reject) => {
-    const req = new EventEmitter() as IncomingMessage;
+    const bodyChunks =
+      payload === undefined
+        ? []
+        : [typeof payload === 'string' ? payload : JSON.stringify(payload)];
+    const req = Readable.from(bodyChunks) as IncomingMessage;
     req.method = method;
     req.url = url;
     req.headers = { 'content-type': 'application/json' };
@@ -41,16 +45,6 @@ function dispatch(
 
     server.middlewares(req, res, (err?: unknown) => {
       if (err) reject(err);
-    });
-
-    queueMicrotask(() => {
-      if (payload !== undefined) {
-        req.emit(
-          'data',
-          typeof payload === 'string' ? payload : JSON.stringify(payload),
-        );
-      }
-      req.emit('end');
     });
   });
 }
