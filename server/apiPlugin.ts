@@ -2,11 +2,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Plugin } from 'vite';
 import type {
+  CliRunRequest,
+  CliStreamEvent,
   CreateProblemInput,
   CreateStudyPlanInput,
   UpdateProblemInput,
   UpdateStudyPlanInput,
 } from '../shared/types';
+import { CLI_ROUTE_MAP, CliRunner } from './cliRunner';
 import { LocalStore, StoreError } from './store';
 
 async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
@@ -30,8 +33,14 @@ function sendJson(res: ServerResponse, statusCode: number, data: unknown): void 
   res.end(JSON.stringify(data));
 }
 
-export function localApiPlugin(dataDir?: string): Plugin {
+function writeSseEvent(res: ServerResponse, event: CliStreamEvent): void {
+  if (res.writableEnded) return;
+  res.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+export function localApiPlugin(dataDir?: string, cliRunner?: CliRunner): Plugin {
   const store = new LocalStore(dataDir ?? path.resolve(process.cwd(), 'data'));
+  const runner = cliRunner ?? new CliRunner({ workspaceDir: process.cwd() });
 
   return {
     name: 'local-api-plugin',
@@ -49,6 +58,61 @@ export function localApiPlugin(dataDir?: string): Plugin {
         const pathname = url.pathname.replace(/\/+$/, '');
 
         try {
+          // --- /api/cli/status ---
+          if (pathname === '/api/cli/status') {
+            if (method === 'GET') {
+              const statuses = await runner.getStatuses();
+              sendJson(res, 200, statuses);
+              return;
+            }
+            sendJson(res, 405, { error: 'Method Not Allowed' });
+            return;
+          }
+
+          // --- /api/cli/antigravity | /api/cli/codex | /api/cli/claude ---
+          const cliProvider = CLI_ROUTE_MAP[pathname];
+          if (cliProvider) {
+            if (method !== 'POST') {
+              sendJson(res, 405, { error: 'Method Not Allowed' });
+              return;
+            }
+
+            const body = await readJsonBody<CliRunRequest>(req);
+            const pendingEvents: CliStreamEvent[] = [];
+            let headersSent = false;
+
+            const handle = await runner.startRun(cliProvider, body, (event) => {
+              if (!headersSent) {
+                pendingEvents.push(event);
+                return;
+              }
+              writeSseEvent(res, event);
+            });
+
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-transform');
+            res.setHeader('Connection', 'keep-alive');
+            res.flushHeaders?.();
+            headersSent = true;
+
+            for (const event of pendingEvents) {
+              writeSseEvent(res, event);
+            }
+
+            res.on?.('close', () => {
+              if (!res.writableEnded) {
+                handle.cancel();
+              }
+            });
+
+            await handle.finished;
+            if (!res.writableEnded) {
+              res.end();
+            }
+            return;
+          }
+
           // --- /api/problems ---
           if (pathname === '/api/problems') {
             if (method === 'GET') {

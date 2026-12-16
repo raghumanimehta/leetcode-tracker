@@ -1,4 +1,8 @@
 import type {
+  CliProviderId,
+  CliProviderStatus,
+  CliRunRequest,
+  CliStreamEvent,
   CreateProblemInput,
   CreateStudyPlanInput,
   Problem,
@@ -7,6 +11,12 @@ import type {
   UpdateProblemInput,
   UpdateStudyPlanInput,
 } from '../shared/types';
+
+export const CLI_ROUTES: Record<CliProviderId, string> = {
+  antigravity: '/api/cli/antigravity',
+  codex: '/api/cli/codex',
+  claude: '/api/cli/claude',
+};
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -73,4 +83,67 @@ export const api = {
     request<void>(`/api/study-plans/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+
+  getCliStatus: () => request<CliProviderStatus[]>('/api/cli/status'),
+
+  runCli: async (
+    provider: CliProviderId,
+    input: CliRunRequest,
+    onEvent: (event: CliStreamEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> => {
+    const route = CLI_ROUTES[provider];
+    const res = await fetch(route, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      signal,
+    });
+
+    if (!res.ok) {
+      let message = `Request failed (${res.status})`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body.error) message = body.error;
+      } catch {
+        // ignore non-JSON error bodies
+      }
+      throw new Error(message);
+    }
+
+    if (!res.body) {
+      throw new Error('Streaming response body unavailable');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? '';
+
+      for (const frame of frames) {
+        const lines = frame.split('\n');
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload) continue;
+          onEvent(JSON.parse(payload) as CliStreamEvent);
+        }
+      }
+    }
+
+    const trailing = buffer.trim();
+    if (trailing.startsWith('data:')) {
+      const payload = trailing.slice(5).trim();
+      if (payload) {
+        onEvent(JSON.parse(payload) as CliStreamEvent);
+      }
+    }
+  },
 };

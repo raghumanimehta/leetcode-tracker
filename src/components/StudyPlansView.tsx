@@ -16,6 +16,7 @@ interface StudyPlansViewProps {
   onUpdatePlan: (id: string, patch: UpdateStudyPlanInput) => Promise<void>;
   onDeletePlan: (id: string) => Promise<void>;
   onUpdateProblem: (id: string, patch: UpdateProblemInput) => Promise<void>;
+  onOpenAiGenerator: () => void;
 }
 
 const AGENT_PROMPT_TEMPLATE = `Read AGENT.md and data/problems.json in this repo.
@@ -31,6 +32,7 @@ export function StudyPlansView({
   onUpdatePlan,
   onDeletePlan,
   onUpdateProblem,
+  onOpenAiGenerator,
 }: StudyPlansViewProps) {
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -68,13 +70,20 @@ export function StudyPlansView({
           {plans.length} {plans.length === 1 ? 'study plan' : 'study plans'}
         </div>
 
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn"
+            onClick={onOpenAiGenerator}
+          >
+            ✦ Generate with AI
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
             onClick={() => void handleCopyAgentPrompt()}
           >
-            {copied ? 'Copied Prompt ✓' : 'Copy Agent Prompt'}
+            {copied ? 'Copied Prompt ✓' : 'Copy Prompt'}
           </button>
           <button
             type="button"

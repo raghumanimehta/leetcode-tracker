@@ -84,3 +84,33 @@ export interface UpdateStudyPlanInput {
   removeProblemId?: string;
   otherItems?: StudyPlanItemInput[];
 }
+
+export type CliProviderId = 'antigravity' | 'codex' | 'claude';
+
+export interface CliProviderStatus {
+  id: CliProviderId;
+  label: string;
+  binary: string;
+  route: string;
+  available: boolean;
+  resolvedPath?: string;
+}
+
+export type CliTaskMode = 'study-plan' | 'freeform';
+
+export interface CliRunRequest {
+  mode: CliTaskMode;
+  prompt?: string;
+  targetCompany?: string;
+  roleTitle?: string;
+  dueDate?: string;
+  jobDescription?: string;
+  customInstructions?: string;
+}
+
+export type CliStreamEvent =
+  | { type: 'start'; provider: CliProviderId; command: string; args: string[] }
+  | { type: 'stdout'; chunk: string }
+  | { type: 'stderr'; chunk: string }
+  | { type: 'done'; exitCode: number | null; signal: string | null }
+  | { type: 'error'; message: string };
