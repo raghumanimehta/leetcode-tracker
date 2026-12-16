@@ -1,0 +1,390 @@
+import { useMemo, useState, type FormEvent } from 'react';
+import type {
+  ProblemsMap,
+  StudyPlan,
+  UpdateProblemInput,
+  UpdateStudyPlanInput,
+} from '../../shared/types';
+import { MarkdownView } from '../utils/markdown';
+import { StudyPlanModal } from './StudyPlanModal';
+
+interface StudyPlanDetailProps {
+  plan: StudyPlan;
+  problems: ProblemsMap;
+  onBack: () => void;
+  onUpdatePlan: (id: string, patch: UpdateStudyPlanInput) => Promise<void>;
+  onDeletePlan: (id: string) => Promise<void>;
+  onUpdateProblem: (id: string, patch: UpdateProblemInput) => Promise<void>;
+}
+
+function difficultyClass(diff?: string): string {
+  if (diff === 'Easy') return 'badge badge-easy';
+  if (diff === 'Medium') return 'badge badge-medium';
+  if (diff === 'Hard') return 'badge badge-hard';
+  return 'badge';
+}
+
+export function StudyPlanDetail({
+  plan,
+  problems,
+  onBack,
+  onUpdatePlan,
+  onDeletePlan,
+  onUpdateProblem,
+}: StudyPlanDetailProps) {
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [selectedProblemId, setSelectedProblemId] = useState('');
+  const [itemTitle, setItemTitle] = useState('');
+  const [itemCategory, setItemCategory] = useState('');
+  const [itemUrl, setItemUrl] = useState('');
+
+  const availableProblems = useMemo(() => {
+    const existing = new Set(plan.problemIds);
+    return Object.values(problems)
+      .filter((p) => !existing.has(p.id))
+      .sort((a, b) => a.title.localeCompare(b.title));
+  }, [problems, plan.problemIds]);
+
+  const linkedProblems = plan.problemIds.map((id) => ({
+    id,
+    problem: problems[id],
+  }));
+
+  const solvedProblems = linkedProblems.filter((x) => x.problem?.solved).length;
+  const doneOther = plan.otherItems.filter((item) => item.done).length;
+  const totalCount = linkedProblems.length + plan.otherItems.length;
+  const doneCount = solvedProblems + doneOther;
+  const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+
+  async function handleAddProblem(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedProblemId) return;
+    await onUpdatePlan(plan.id, { addProblemId: selectedProblemId });
+    setSelectedProblemId('');
+  }
+
+  async function handleAddOtherItem(e: FormEvent) {
+    e.preventDefault();
+    if (!itemTitle.trim()) return;
+    await onUpdatePlan(plan.id, {
+      otherItems: [
+        ...plan.otherItems,
+        {
+          title: itemTitle.trim(),
+          category: itemCategory.trim() || undefined,
+          url: itemUrl.trim() || undefined,
+          done: false,
+        },
+      ],
+    });
+    setItemTitle('');
+    setItemCategory('');
+    setItemUrl('');
+  }
+
+  async function handleToggleOtherItem(itemId: string) {
+    await onUpdatePlan(plan.id, {
+      otherItems: plan.otherItems.map((item) =>
+        item.id === itemId ? { ...item, done: !item.done } : item,
+      ),
+    });
+  }
+
+  async function handleDeleteOtherItem(itemId: string) {
+    await onUpdatePlan(plan.id, {
+      otherItems: plan.otherItems.filter((item) => item.id !== itemId),
+    });
+  }
+
+  return (
+    <section>
+      <div style={{ marginBottom: 14 }}>
+        <button type="button" className="btn btn-ghost" onClick={onBack}>
+          ← Back to Study Plans
+        </button>
+      </div>
+
+      <div className="plan-detail-header">
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <h2 style={{ margin: 0, fontSize: 20 }}>{plan.title}</h2>
+            {plan.targetCompany && (
+              <span className="badge">{plan.targetCompany}</span>
+            )}
+            {plan.dueDate && (
+              <span className="badge">Due {plan.dueDate}</span>
+            )}
+          </div>
+          <div className="muted" style={{ marginTop: 6, fontSize: 13 }}>
+            {doneCount} of {totalCount} completed ({pct}%)
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setEditingMeta(true)}
+          >
+            Edit Plan
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger"
+            onClick={() => {
+              if (window.confirm(`Delete study plan "${plan.title}"?`)) {
+                void onDeletePlan(plan.id).then(onBack);
+              }
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+
+      <div className="progress-bar" style={{ marginBottom: 20 }}>
+        <div className="progress-fill" style={{ width: `${pct}%` }} />
+      </div>
+
+      {/* Why / About */}
+      <div className="card plan-section">
+        <h3>About &amp; Why</h3>
+        {plan.why.trim() ? (
+          <MarkdownView text={plan.why} />
+        ) : (
+          <p className="muted" style={{ margin: 0 }}>
+            No notes yet. Click &ldquo;Edit Plan&rdquo; to add goals or focus areas.
+          </p>
+        )}
+      </div>
+
+      {/* Linked LeetCode Problems */}
+      <div className="card plan-section">
+        <h3>
+          LeetCode Problems ({solvedProblems}/{linkedProblems.length} solved)
+        </h3>
+
+        {linkedProblems.length === 0 ? (
+          <p className="muted" style={{ margin: '0 0 8px' }}>
+            No problems linked to this study plan yet.
+          </p>
+        ) : (
+          <div>
+            {linkedProblems.map(({ id, problem }) => {
+              if (!problem) {
+                return (
+                  <div key={id} className="plan-problem-row">
+                    <span className="muted">Missing problem ({id})</span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm btn-danger"
+                      onClick={() =>
+                        void onUpdatePlan(plan.id, { removeProblemId: id })
+                      }
+                    >
+                      Remove
+                    </button>
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={id}
+                  className={`plan-problem-row ${problem.solved ? 'row-solved' : ''}`}
+                  style={{ paddingLeft: 6, paddingRight: 6, borderRadius: 6 }}
+                >
+                  <div className="plan-problem-left">
+                    <input
+                      type="checkbox"
+                      className="checkbox"
+                      checked={problem.solved}
+                      aria-label={`Mark ${problem.title} solved`}
+                      onChange={() =>
+                        void onUpdateProblem(problem.id, {
+                          solved: !problem.solved,
+                        })
+                      }
+                    />
+                    <a
+                      className="problem-link"
+                      href={problem.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {problem.leetcodeNumber !== undefined && (
+                        <span className="lc-num">#{problem.leetcodeNumber}</span>
+                      )}
+                      {problem.title}
+                    </a>
+                    {problem.solved && (
+                      <span className="badge badge-solved">Solved before</span>
+                    )}
+                    {problem.difficulty && (
+                      <span className={difficultyClass(problem.difficulty)}>
+                        {problem.difficulty}
+                      </span>
+                    )}
+                    {problem.revise && (
+                      <span className="badge badge-revise">Revise</span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      className={`icon-toggle ${problem.revise ? 'active' : ''}`}
+                      onClick={() =>
+                        void onUpdateProblem(problem.id, {
+                          revise: !problem.revise,
+                        })
+                      }
+                    >
+                      {problem.revise ? 'Revise' : 'Mark'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm btn-danger"
+                      onClick={() =>
+                        void onUpdatePlan(plan.id, { removeProblemId: id })
+                      }
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <form className="inline-add" onSubmit={handleAddProblem}>
+          <select
+            className="select"
+            style={{ flex: 1, minWidth: 220 }}
+            value={selectedProblemId}
+            onChange={(e) => setSelectedProblemId(e.target.value)}
+          >
+            <option value="">
+              {availableProblems.length > 0
+                ? 'Add an existing problem to this plan…'
+                : 'No unlinked problems available'}
+            </option>
+            {availableProblems.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.leetcodeNumber !== undefined ? `#${p.leetcodeNumber} ` : ''}
+                {p.title}
+                {p.solved ? ' (Solved before)' : ''}
+              </option>
+            ))}
+          </select>
+          <button
+            type="submit"
+            className="btn"
+            disabled={!selectedProblemId}
+          >
+            Add Problem
+          </button>
+        </form>
+      </div>
+
+      {/* Other Prep Items */}
+      <div className="card plan-section">
+        <h3>
+          Other Prep Items ({doneOther}/{plan.otherItems.length} done)
+        </h3>
+
+        {plan.otherItems.length === 0 ? (
+          <p className="muted" style={{ margin: '0 0 8px' }}>
+            Add non-LeetCode prep like system design, OOD, behavioral stories, or
+            reading links.
+          </p>
+        ) : (
+          <div>
+            {plan.otherItems.map((item) => (
+              <div key={item.id} className="plan-problem-row">
+                <div className="plan-problem-left">
+                  <input
+                    type="checkbox"
+                    className="checkbox"
+                    checked={item.done}
+                    onChange={() => void handleToggleOtherItem(item.id)}
+                  />
+                  {item.url ? (
+                    <a
+                      className="problem-link"
+                      href={item.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {item.title}
+                    </a>
+                  ) : (
+                    <span style={{ fontWeight: 500 }}>{item.title}</span>
+                  )}
+                  {item.category && (
+                    <span className="badge">{item.category}</span>
+                  )}
+                  {item.notes && (
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      — {item.notes}
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-danger"
+                  onClick={() => void handleDeleteOtherItem(item.id)}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <form className="inline-add" onSubmit={handleAddOtherItem}>
+          <input
+            className="input"
+            style={{ flex: 2, minWidth: 180 }}
+            placeholder="Prep item title (e.g. Design a URL shortener)"
+            value={itemTitle}
+            onChange={(e) => setItemTitle(e.target.value)}
+          />
+          <input
+            className="input"
+            style={{ flex: 1, minWidth: 120 }}
+            placeholder="Category (optional)"
+            value={itemCategory}
+            onChange={(e) => setItemCategory(e.target.value)}
+          />
+          <input
+            className="input"
+            style={{ flex: 1, minWidth: 160 }}
+            type="url"
+            placeholder="Link (optional)"
+            value={itemUrl}
+            onChange={(e) => setItemUrl(e.target.value)}
+          />
+          <button
+            type="submit"
+            className="btn"
+            disabled={!itemTitle.trim()}
+          >
+            Add Item
+          </button>
+        </form>
+      </div>
+
+      {editingMeta && (
+        <StudyPlanModal
+          initial={plan}
+          onClose={() => setEditingMeta(false)}
+          onCreate={async () => undefined}
+          onUpdate={onUpdatePlan}
+        />
+      )}
+    </section>
+  );
+}
