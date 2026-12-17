@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 
 function renderInline(text: string): ReactNode[] {
   const parts: ReactNode[] = [];
-  const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\))/g;
+  const tokenRegex =
+    /(`[^`]+`|\*\*(?:(?!\*\*).)+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -20,12 +21,7 @@ function renderInline(text: string): ReactNode[] {
       const linkMatch = token.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/);
       if (linkMatch) {
         parts.push(
-          <a
-            key={key++}
-            href={linkMatch[2]}
-            target="_blank"
-            rel="noreferrer"
-          >
+          <a key={key++} href={linkMatch[2]} target="_blank" rel="noreferrer">
             {linkMatch[1]}
           </a>,
         );
@@ -42,28 +38,44 @@ function renderInline(text: string): ReactNode[] {
   return parts;
 }
 
-export function MarkdownView({ text }: { text: string }) {
+export function MarkdownView({
+  text,
+  emptyText = 'No notes yet.',
+}: {
+  text: string;
+  emptyText?: string;
+}) {
   if (!text.trim()) {
-    return <p className="muted">No notes yet.</p>;
+    return <p className="muted">{emptyText}</p>;
   }
 
-  const lines = text.split('\n');
+  const lines = text.split(/\r?\n/);
   const blocks: ReactNode[] = [];
   let i = 0;
   let key = 0;
 
   while (i < lines.length) {
     const line = lines[i];
+    const trimmed = line.trim();
 
-    // Fenced code block
-    if (line.trim().startsWith('```')) {
+    // Fenced code block (single-line or multi-line)
+    if (trimmed.startsWith('```')) {
+      if (trimmed.length > 6 && trimmed.endsWith('```')) {
+        blocks.push(
+          <pre key={key++} className="md-code">
+            <code>{trimmed.slice(3, -3).trim()}</code>
+          </pre>,
+        );
+        i++;
+        continue;
+      }
       const codeLines: string[] = [];
       i++;
       while (i < lines.length && !lines[i].trim().startsWith('```')) {
         codeLines.push(lines[i]);
         i++;
       }
-      i++; // skip closing fence
+      if (i < lines.length) i++; // skip closing fence
       blocks.push(
         <pre key={key++} className="md-code">
           <code>{codeLines.join('\n')}</code>
@@ -100,13 +112,11 @@ export function MarkdownView({ text }: { text: string }) {
       continue;
     }
 
-    // Blank line
-    if (!line.trim()) {
+    if (!trimmed) {
       i++;
       continue;
     }
 
-    // Paragraph
     blocks.push(
       <p key={key++} className="md-p">
         {renderInline(line)}

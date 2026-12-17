@@ -148,4 +148,29 @@ describe('LocalStore', () => {
       statusCode: 404,
     });
   });
+
+  it('cascade-removes deleted problem IDs from study plans and rejects duplicate explicit IDs with 409', async () => {
+    const fixedId = '11111111-1111-5111-8111-111111111111';
+    const p1 = await store.createProblem({
+      id: fixedId,
+      title: 'Two Sum',
+      url: 'https://leetcode.com/problems/two-sum/',
+    });
+    await expect(
+      store.createProblem({
+        id: fixedId,
+        title: 'Overwrite Attempt',
+        url: 'https://leetcode.com/problems/other/',
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    const plan = await store.createStudyPlan({
+      title: 'Cascade Test Plan',
+      problemIds: [p1.id],
+    });
+    await store.deleteProblem(p1.id);
+
+    const refreshed = await store.getStudyPlan(plan.id);
+    expect(refreshed.problemIds).toEqual([]);
+  });
 });

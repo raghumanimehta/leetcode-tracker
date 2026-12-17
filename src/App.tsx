@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import type {
-  CliProviderId,
-  CliProviderStatus,
-  CliTaskMode,
-  CreateProblemInput,
-  CreateStudyPlanInput,
-  ProblemsMap,
-  StudyPlan,
-  UpdateProblemInput,
-  UpdateStudyPlanInput,
+import {
+  CLI_PROVIDERS,
+  type CliProviderId,
+  type CliProviderStatus,
+  type CliTaskMode,
+  type CreateProblemInput,
+  type CreateStudyPlanInput,
+  type ProblemsMap,
+  type StudyPlan,
+  type UpdateProblemInput,
+  type UpdateStudyPlanInput,
 } from '../shared/types';
 import { api } from './api';
 import { AgentCliModal } from './components/AgentCliModal';
@@ -19,27 +20,25 @@ type Tab = 'problems' | 'plans';
 
 const SELECTED_CLI_KEY = 'lc-tracker.selected-cli';
 
-function isCliProviderId(value: string | null): value is CliProviderId {
-  return value === 'antigravity' || value === 'codex' || value === 'claude';
-}
-
-function readInitialCli(): CliProviderId {
+function readSavedCli(): CliProviderId | null {
   try {
     const saved = window.localStorage.getItem(SELECTED_CLI_KEY);
-    if (isCliProviderId(saved)) return saved;
+    if (saved === 'antigravity' || saved === 'codex' || saved === 'claude') {
+      return saved;
+    }
   } catch {
     // ignore storage errors
   }
-  return 'antigravity';
+  return null;
 }
 
-function hasSavedCli(): boolean {
-  try {
-    return isCliProviderId(window.localStorage.getItem(SELECTED_CLI_KEY));
-  } catch {
-    return false;
-  }
-}
+const FALLBACK_CLI_STATUSES: CliProviderStatus[] = CLI_PROVIDERS.map((p) => ({
+  id: p.id,
+  label: p.label,
+  binary: p.defaultBinary,
+  route: p.route,
+  available: true,
+}));
 
 export function App() {
   const [tab, setTab] = useState<Tab>('problems');
@@ -47,12 +46,19 @@ export function App() {
   const [plans, setPlans] = useState<StudyPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedCli, setSelectedCli] = useState<CliProviderId>(readInitialCli);
+  const [selectedCli, setSelectedCli] = useState<CliProviderId>(
+    () => readSavedCli() ?? 'antigravity',
+  );
   const [cliStatuses, setCliStatuses] = useState<CliProviderStatus[]>([]);
   const [agentModal, setAgentModal] = useState<{
     open: boolean;
     mode: CliTaskMode;
   }>({ open: false, mode: 'study-plan' });
+  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [planBanner, setPlanBanner] = useState<{
+    planId: string;
+    summary: string;
+  } | null>(null);
 
   const loadAll = useCallback(async () => {
     try {
@@ -74,11 +80,9 @@ export function App() {
     try {
       const statuses = await api.getCliStatus();
       setCliStatuses(statuses);
-      if (!hasSavedCli()) {
+      if (!readSavedCli()) {
         const firstAvailable = statuses.find((s) => s.available);
-        if (firstAvailable) {
-          setSelectedCli(firstAvailable.id);
-        }
+        if (firstAvailable) setSelectedCli(firstAvailable.id);
       }
     } catch {
       // keep UI functional even if CLI status check fails
@@ -99,43 +103,90 @@ export function App() {
     }
   }
 
-  async function handleCreateProblem(input: CreateProblemInput) {
-    const created = await api.createProblem(input);
-    setProblems((prev) => ({ ...prev, [created.id]: created }));
+  async function runMutation(
+    task: () => Promise<void>,
+    fallbackMessage: string,
+    rethrow = false,
+  ): Promise<void> {
+    try {
+      setError(null);
+      await task();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : fallbackMessage;
+      setError(message);
+      if (rethrow) throw err;
+    }
   }
 
-  async function handleUpdateProblem(id: string, patch: UpdateProblemInput) {
-    const updated = await api.updateProblem(id, patch);
-    setProblems((prev) => ({ ...prev, [id]: updated }));
-  }
+  const handleCreateProblem = (input: CreateProblemInput) =>
+    runMutation(
+      async () => {
+        const created = await api.createProblem(input);
+        setProblems((prev) => ({ ...prev, [created.id]: created }));
+      },
+      'Failed to create problem',
+      true,
+    );
 
-  async function handleDeleteProblem(id: string) {
-    await api.deleteProblem(id);
-    setProblems((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-  }
+  const handleUpdateProblem = (id: string, patch: UpdateProblemInput) =>
+    runMutation(
+      async () => {
+        const updated = await api.updateProblem(id, patch);
+        setProblems((prev) => ({ ...prev, [id]: updated }));
+      },
+      'Failed to update problem',
+      true,
+    );
 
-  async function handleCreatePlan(input: CreateStudyPlanInput) {
-    const created = await api.createStudyPlan(input);
-    setPlans((prev) => [created, ...prev]);
-  }
+  const handleDeleteProblem = (id: string) =>
+    runMutation(async () => {
+      await api.deleteProblem(id);
+      setProblems((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setPlans((prev) =>
+        prev.map((p) =>
+          p.problemIds.includes(id)
+            ? { ...p, problemIds: p.problemIds.filter((pid) => pid !== id) }
+            : p,
+        ),
+      );
+    }, 'Failed to delete problem');
 
-  async function handleUpdatePlan(id: string, patch: UpdateStudyPlanInput) {
-    const updated = await api.updateStudyPlan(id, patch);
-    setPlans((prev) => prev.map((p) => (p.id === id ? updated : p)));
-  }
+  const handleCreatePlan = (input: CreateStudyPlanInput) =>
+    runMutation(
+      async () => {
+        const created = await api.createStudyPlan(input);
+        setPlans((prev) => [created, ...prev]);
+      },
+      'Failed to create study plan',
+      true,
+    );
 
-  async function handleDeletePlan(id: string) {
-    await api.deleteStudyPlan(id);
-    setPlans((prev) => prev.filter((p) => p.id !== id));
-  }
+  const handleUpdatePlan = (id: string, patch: UpdateStudyPlanInput) =>
+    runMutation(
+      async () => {
+        const updated = await api.updateStudyPlan(id, patch);
+        setPlans((prev) => prev.map((p) => (p.id === id ? updated : p)));
+      },
+      'Failed to update study plan',
+      true,
+    );
+
+  const handleDeletePlan = (id: string) =>
+    runMutation(async () => {
+      await api.deleteStudyPlan(id);
+      setPlans((prev) => prev.filter((p) => p.id !== id));
+      setSelectedPlanId((cur) => (cur === id ? null : cur));
+    }, 'Failed to delete study plan');
 
   const totalProblems = Object.keys(problems).length;
   const solvedProblems = Object.values(problems).filter((p) => p.solved).length;
   const activeCliStatus = cliStatuses.find((s) => s.id === selectedCli);
+  const cliOptions =
+    cliStatuses.length > 0 ? cliStatuses : FALLBACK_CLI_STATUSES;
 
   return (
     <div className="app-shell">
@@ -164,7 +215,11 @@ export function App() {
             <button
               type="button"
               className={`tab-btn ${tab === 'plans' ? 'active' : ''}`}
-              onClick={() => setTab('plans')}
+              onClick={() => {
+                setTab('plans');
+                setSelectedPlanId(null);
+                setPlanBanner(null);
+              }}
             >
               Study Plans
             </button>
@@ -187,14 +242,7 @@ export function App() {
               value={selectedCli}
               onChange={(e) => handleSelectCli(e.target.value as CliProviderId)}
             >
-              {(cliStatuses.length > 0
-                ? cliStatuses
-                : [
-                    { id: 'antigravity' as const, label: 'Antigravity CLI', binary: 'agy', route: '/api/cli/antigravity', available: true },
-                    { id: 'codex' as const, label: 'Codex CLI', binary: 'codex', route: '/api/cli/codex', available: true },
-                    { id: 'claude' as const, label: 'Claude Code CLI', binary: 'claude', route: '/api/cli/claude', available: true },
-                  ]
-              ).map((s) => (
+              {cliOptions.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.label}
                   {cliStatuses.length > 0 && !s.available ? ' (not found)' : ''}
@@ -230,7 +278,7 @@ export function App() {
       </header>
 
       {error && (
-        <div className="error-banner">
+        <div className="banner error-banner">
           <span>{error}</span>
           <button
             type="button"
@@ -255,6 +303,17 @@ export function App() {
         <StudyPlansView
           plans={plans}
           problems={problems}
+          selectedPlanId={selectedPlanId}
+          onSelectPlan={(id) => {
+            setSelectedPlanId(id);
+            if (!id || planBanner?.planId !== id) setPlanBanner(null);
+          }}
+          justCreatedSummary={
+            planBanner && planBanner.planId === selectedPlanId
+              ? planBanner.summary
+              : null
+          }
+          onDismissBanner={() => setPlanBanner(null)}
           onCreatePlan={handleCreatePlan}
           onUpdatePlan={handleUpdatePlan}
           onDeletePlan={handleDeletePlan}
@@ -273,6 +332,11 @@ export function App() {
           onSelectCli={handleSelectCli}
           onClose={() => setAgentModal((prev) => ({ ...prev, open: false }))}
           onSuccess={loadAll}
+          onPlanCreated={(planId, summary) => {
+            setTab('plans');
+            setSelectedPlanId(planId);
+            setPlanBanner({ planId, summary });
+          }}
         />
       )}
     </div>

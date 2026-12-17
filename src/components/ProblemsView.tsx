@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   CreateProblemInput,
   Problem,
   ProblemsMap,
   UpdateProblemInput,
 } from '../../shared/types';
+import { difficultyClass } from '../utils/ui';
 import { ProblemModal } from './ProblemModal';
 
 interface ProblemsViewProps {
@@ -15,13 +16,6 @@ interface ProblemsViewProps {
 }
 
 type StatusFilter = 'all' | 'solved' | 'unsolved' | 'revise';
-
-function difficultyClass(diff?: string): string {
-  if (diff === 'Easy') return 'badge badge-easy';
-  if (diff === 'Medium') return 'badge badge-medium';
-  if (diff === 'Hard') return 'badge badge-hard';
-  return 'badge';
-}
 
 export function ProblemsView({
   problems,
@@ -50,6 +44,12 @@ export function ProblemsView({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [problemList]);
 
+  useEffect(() => {
+    if (companyFilter && !allCompanies.includes(companyFilter)) {
+      setCompanyFilter('');
+    }
+  }, [allCompanies, companyFilter]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return problemList.filter((p) => {
@@ -59,9 +59,12 @@ export function ProblemsView({
       if (companyFilter && !p.companies.includes(companyFilter)) return false;
 
       if (!q) return true;
+      const lcNumStr =
+        p.leetcodeNumber !== undefined ? `lc #${p.leetcodeNumber}` : '';
       return (
         p.title.toLowerCase().includes(q) ||
         String(p.leetcodeNumber ?? '').includes(q) ||
+        lcNumStr.includes(q) ||
         p.topics.some((t) => t.toLowerCase().includes(q)) ||
         p.companies.some((c) => c.toLowerCase().includes(q)) ||
         p.notes.toLowerCase().includes(q)
@@ -141,7 +144,7 @@ export function ProblemsView({
                 <th>Difficulty</th>
                 <th>Topics</th>
                 <th>Companies</th>
-                <th>Revise</th>
+                <th style={{ width: 64, textAlign: 'center' }}>Revise</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
@@ -165,13 +168,13 @@ export function ProblemsView({
                       rel="noreferrer"
                     >
                       {p.leetcodeNumber !== undefined && (
-                        <span className="lc-num">#{p.leetcodeNumber}</span>
+                        <span className="lc-num">LC #{p.leetcodeNumber}</span>
                       )}
                       {p.title}
                     </a>
                     {p.notes.trim() && (
                       <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                        {p.notes.split('\n')[0].slice(0, 72)}
+                        {p.notes.trim().split(/\r?\n/)[0].slice(0, 72)}
                       </div>
                     )}
                   </td>
@@ -210,14 +213,14 @@ export function ProblemsView({
                       )}
                     </div>
                   </td>
-                  <td>
-                    <button
-                      type="button"
-                      className={`icon-toggle ${p.revise ? 'active' : ''}`}
-                      onClick={() => void onUpdate(p.id, { revise: !p.revise })}
-                    >
-                      {p.revise ? 'Revise' : 'Mark'}
-                    </button>
+                  <td style={{ textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      className="checkbox checkbox-revise"
+                      checked={p.revise}
+                      aria-label={`Mark ${p.title} for revision`}
+                      onChange={() => void onUpdate(p.id, { revise: !p.revise })}
+                    />
                   </td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <button

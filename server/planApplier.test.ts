@@ -340,13 +340,12 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
       title: 'LRU Cache',
       solved: false,
       revise: false,
+      notes: '',
     });
     expect(problems[expectedLruId].topics).toEqual(
       expect.arrayContaining(['Design', 'Hash Table']),
     );
-    expect(problems[expectedLruId].companies).toEqual(
-      expect.arrayContaining(['Meta', 'Stripe']),
-    );
+    expect(problems[expectedLruId].companies).toEqual(['Meta']);
 
     expect(problems[expectedCustomId]).toMatchObject({
       id: expectedCustomId,
@@ -354,7 +353,7 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
       solved: false,
       revise: false,
     });
-    expect(problems[expectedCustomId].companies).toContain('Stripe');
+    expect(problems[expectedCustomId].companies).toEqual([]);
 
     const plan = await readStudyPlan(result.studyPlanId!);
     expect(plan).toMatchObject({
@@ -472,8 +471,9 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
       problems[byNumber.id].topics.filter((t) => t === 'Array'),
     ).toHaveLength(1);
     expect(problems[byNumber.id].companies).toEqual(
-      expect.arrayContaining(['Meta', 'Apple', 'Google']),
+      expect.arrayContaining(['Meta', 'Apple']),
     );
+    expect(problems[byNumber.id].companies).not.toContain('Google');
 
     expect(problems[byUrl.id]).toMatchObject({
       id: byUrl.id,
@@ -484,9 +484,7 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
     expect(problems[byUrl.id].topics).toEqual(
       expect.arrayContaining(['Design', 'Linked List']),
     );
-    expect(problems[byUrl.id].companies).toEqual(
-      expect.arrayContaining(['Amazon', 'Google']),
-    );
+    expect(problems[byUrl.id].companies).toEqual(['Amazon']);
 
     expect(problems[byTitle.id]).toMatchObject({
       id: byTitle.id,
@@ -497,9 +495,7 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
     expect(problems[byTitle.id].topics).toEqual(
       expect.arrayContaining(['BFS', 'Graph']),
     );
-    expect(problems[byTitle.id].companies).toEqual(
-      expect.arrayContaining(['Uber', 'Google']),
-    );
+    expect(problems[byTitle.id].companies).toEqual(['Uber', 'Google']);
 
     const plan = await readStudyPlan(result.studyPlanId!);
     expect(plan.problemIds).toEqual([
@@ -725,5 +721,134 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
     expect(plan.problemIds).toContain(expectedMergeIntervalsId);
     expect(plan.otherItems).toHaveLength(1);
     expect(plan.otherItems[0].done).toBe(false);
+  });
+
+  it('deterministically excludes already-solved problems when onlyUnsolved is true', async () => {
+    const solvedProb = await seedProblem({
+      leetcodeNumber: 1,
+      title: 'Two Sum',
+      url: 'https://leetcode.com/problems/two-sum/',
+      difficulty: 'Easy',
+      topics: ['Array'],
+      companies: ['Google'],
+      solved: true,
+      revise: false,
+      notes: 'Already solved',
+    });
+
+    const unsolvedExisting = await seedProblem({
+      leetcodeNumber: 146,
+      title: 'LRU Cache',
+      url: 'https://leetcode.com/problems/lru-cache/',
+      difficulty: 'Medium',
+      topics: ['Design'],
+      companies: ['Google'],
+      solved: false,
+      revise: true,
+      notes: 'Still unsolved',
+    });
+
+    const result = await applyStudyPlanProposal(
+      store,
+      {
+        title: 'Fresh Unsolved Sprint',
+        targetCompany: 'Google',
+        why: 'Only brand-new and unsolved practice',
+        researchSummary: 'Excluded solved problems and picked fresh medium questions.',
+        dueDate: '2027-08-01',
+        problems: [
+          {
+            leetcodeNumber: 1,
+            title: 'Two Sum',
+            url: 'https://leetcode.com/problems/two-sum/',
+            difficulty: 'Easy',
+            topics: ['Array'],
+          },
+          {
+            leetcodeNumber: 146,
+            title: 'LRU Cache',
+            url: 'https://leetcode.com/problems/lru-cache/',
+            difficulty: 'Medium',
+            topics: ['Design'],
+          },
+          {
+            leetcodeNumber: 200,
+            title: 'Number of Islands',
+            url: 'https://leetcode.com/problems/number-of-islands/',
+            difficulty: 'Medium',
+            topics: ['BFS', 'DFS'],
+          },
+        ],
+        otherItems: [],
+      },
+      undefined,
+      ['Google SWE fresh LeetCode questions'],
+      true,
+    );
+
+    const plan = await readStudyPlan(result.studyPlanId!);
+    expect(plan.problemIds).not.toContain(solvedProb.id);
+    expect(plan.problemIds).toContain(unsolvedExisting.id);
+    expect(plan.problemIds).toContain(deterministicUuid('problem:lc:200'));
+    expect(plan.problemIds).toHaveLength(2);
+    expect(result.solvedBeforeProblemIds).toEqual([]);
+    expect(result.summary).toContain('filtered out 1 already solved');
+    expect(plan.researchSummary).toContain('Excluded solved problems');
+    expect(plan.searchQueries).toEqual(['Google SWE fresh LeetCode questions']);
+  });
+
+  it('preserves solved/notes on deterministic UUID collision after user edits and ignores difficulty:null on freeform update', async () => {
+    const detId = deterministicUuid('problem:lc:146');
+    await store.createProblem({
+      id: detId,
+      leetcodeNumber: 146,
+      title: 'LRU Cache',
+      url: 'https://leetcode.com/problems/lru-cache/',
+      difficulty: 'Medium',
+      solved: true,
+      notes: 'My custom O(1) notes',
+    });
+    // User edits title, url, and clears leetcodeNumber — deterministic ID remains detId
+    await store.updateProblem(detId, {
+      leetcodeNumber: null,
+      title: 'My Custom Cache',
+      url: 'https://example.com/custom-cache',
+    });
+
+    const result = await applyStudyPlanProposal(store, {
+      title: 'Collision Guard Test',
+      why: 'Verify user edits are not overwritten',
+      problems: [
+        {
+          leetcodeNumber: 146,
+          title: 'LRU Cache',
+          url: 'https://leetcode.com/problems/lru-cache/',
+          difficulty: 'Medium',
+          topics: ['Design'],
+        },
+      ],
+      otherItems: [],
+    });
+
+    expect(result.reusedProblemIds).toEqual([detId]);
+    expect(result.createdProblemIds).toEqual([]);
+    const afterPlan = await readProblems();
+    expect(afterPlan[detId].solved).toBe(true);
+    expect(afterPlan[detId].notes).toBe('My custom O(1) notes');
+
+    // Freeform update with difficulty: null must NOT wipe difficulty
+    await applyFreeformActionsProposal(store, {
+      summary: 'Update topics only',
+      updateProblems: [
+        {
+          leetcodeNumber: 146,
+          difficulty: null,
+          addTopics: ['Hash Table'],
+        },
+      ],
+    });
+    const afterUpdate = await readProblems();
+    expect(afterUpdate[detId].difficulty).toBe('Medium');
+    expect(afterUpdate[detId].topics).toContain('Hash Table');
   });
 });

@@ -6,27 +6,26 @@ import type {
   UpdateStudyPlanInput,
 } from '../../shared/types';
 import { MarkdownView } from '../utils/markdown';
+import { computePlanProgress, difficultyClass } from '../utils/ui';
+import { ResearchSummary } from './ResearchSummary';
 import { StudyPlanModal } from './StudyPlanModal';
 
 interface StudyPlanDetailProps {
   plan: StudyPlan;
   problems: ProblemsMap;
+  justCreatedSummary?: string | null;
+  onDismissBanner?: () => void;
   onBack: () => void;
   onUpdatePlan: (id: string, patch: UpdateStudyPlanInput) => Promise<void>;
   onDeletePlan: (id: string) => Promise<void>;
   onUpdateProblem: (id: string, patch: UpdateProblemInput) => Promise<void>;
 }
 
-function difficultyClass(diff?: string): string {
-  if (diff === 'Easy') return 'badge badge-easy';
-  if (diff === 'Medium') return 'badge badge-medium';
-  if (diff === 'Hard') return 'badge badge-hard';
-  return 'badge';
-}
-
 export function StudyPlanDetail({
   plan,
   problems,
+  justCreatedSummary,
+  onDismissBanner,
   onBack,
   onUpdatePlan,
   onDeletePlan,
@@ -50,11 +49,14 @@ export function StudyPlanDetail({
     problem: problems[id],
   }));
 
-  const solvedProblems = linkedProblems.filter((x) => x.problem?.solved).length;
-  const doneOther = plan.otherItems.filter((item) => item.done).length;
-  const totalCount = linkedProblems.length + plan.otherItems.length;
-  const doneCount = solvedProblems + doneOther;
-  const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+  const {
+    existingProblemCount,
+    solvedProblems,
+    doneOther,
+    total: totalCount,
+    done: doneCount,
+    pct,
+  } = computePlanProgress(plan, problems);
 
   async function handleAddProblem(e: FormEvent) {
     e.preventDefault();
@@ -96,6 +98,11 @@ export function StudyPlanDetail({
     });
   }
 
+  const hasResearch = Boolean(
+    plan.researchSummary?.trim() ||
+      (plan.searchQueries && plan.searchQueries.length > 0),
+  );
+
   return (
     <section>
       <div style={{ marginBottom: 14 }}>
@@ -104,9 +111,24 @@ export function StudyPlanDetail({
         </button>
       </div>
 
+      {justCreatedSummary && (
+        <div className="banner success-banner">
+          <span>✓ {justCreatedSummary}</span>
+          {onDismissBanner && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={onDismissBanner}
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="plan-detail-header">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="modal-title-group">
             <h2 style={{ margin: 0, fontSize: 20 }}>{plan.title}</h2>
             {plan.targetCompany && (
               <span className="badge">{plan.targetCompany}</span>
@@ -133,7 +155,7 @@ export function StudyPlanDetail({
             className="btn btn-danger"
             onClick={() => {
               if (window.confirm(`Delete study plan "${plan.title}"?`)) {
-                void onDeletePlan(plan.id).then(onBack);
+                void onDeletePlan(plan.id);
               }
             }}
           >
@@ -146,22 +168,31 @@ export function StudyPlanDetail({
         <div className="progress-fill" style={{ width: `${pct}%` }} />
       </div>
 
-      {/* Why / About */}
       <div className="card plan-section">
         <h3>About &amp; Why</h3>
         {plan.why.trim() ? (
           <MarkdownView text={plan.why} />
         ) : (
           <p className="muted" style={{ margin: 0 }}>
-            No notes yet. Click &ldquo;Edit Plan&rdquo; to add goals or focus areas.
+            No notes yet. Click &ldquo;Edit Plan&rdquo; to add goals or focus
+            areas.
           </p>
         )}
       </div>
 
-      {/* Linked LeetCode Problems */}
+      {hasResearch && (
+        <div className="card plan-section">
+          <h3>Agent Research &amp; Reasoning</h3>
+          <ResearchSummary
+            researchSummary={plan.researchSummary}
+            searchQueries={plan.searchQueries}
+          />
+        </div>
+      )}
+
       <div className="card plan-section">
         <h3>
-          LeetCode Problems ({solvedProblems}/{linkedProblems.length} solved)
+          LeetCode Problems ({solvedProblems}/{existingProblemCount} solved)
         </h3>
 
         {linkedProblems.length === 0 ? (
@@ -174,7 +205,7 @@ export function StudyPlanDetail({
               if (!problem) {
                 return (
                   <div key={id} className="plan-problem-row">
-                    <span className="muted">Missing problem ({id})</span>
+                    <span className="muted">Deleted or unavailable problem</span>
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm btn-danger"
@@ -213,7 +244,9 @@ export function StudyPlanDetail({
                       rel="noreferrer"
                     >
                       {problem.leetcodeNumber !== undefined && (
-                        <span className="lc-num">#{problem.leetcodeNumber}</span>
+                        <span className="lc-num">
+                          LC #{problem.leetcodeNumber}
+                        </span>
                       )}
                       {problem.title}
                     </a>
@@ -225,23 +258,33 @@ export function StudyPlanDetail({
                         {problem.difficulty}
                       </span>
                     )}
-                    {problem.revise && (
-                      <span className="badge badge-revise">Revise</span>
-                    )}
                   </div>
 
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      className={`icon-toggle ${problem.revise ? 'active' : ''}`}
-                      onClick={() =>
-                        void onUpdateProblem(problem.id, {
-                          revise: !problem.revise,
-                        })
-                      }
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 10,
+                      alignItems: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <label
+                      className={`revise-check ${problem.revise ? 'active' : ''}`}
+                      title="Mark for future revision"
                     >
-                      {problem.revise ? 'Revise' : 'Mark'}
-                    </button>
+                      <input
+                        type="checkbox"
+                        className="checkbox checkbox-revise"
+                        checked={problem.revise}
+                        aria-label={`Mark ${problem.title} for revision`}
+                        onChange={() =>
+                          void onUpdateProblem(problem.id, {
+                            revise: !problem.revise,
+                          })
+                        }
+                      />
+                      <span>Revise</span>
+                    </label>
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm btn-danger"
@@ -272,23 +315,18 @@ export function StudyPlanDetail({
             </option>
             {availableProblems.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.leetcodeNumber !== undefined ? `#${p.leetcodeNumber} ` : ''}
+                {p.leetcodeNumber !== undefined ? `LC #${p.leetcodeNumber} ` : ''}
                 {p.title}
                 {p.solved ? ' (Solved before)' : ''}
               </option>
             ))}
           </select>
-          <button
-            type="submit"
-            className="btn"
-            disabled={!selectedProblemId}
-          >
+          <button type="submit" className="btn" disabled={!selectedProblemId}>
             Add Problem
           </button>
         </form>
       </div>
 
-      {/* Other Prep Items */}
       <div className="card plan-section">
         <h3>
           Other Prep Items ({doneOther}/{plan.otherItems.length} done)
@@ -367,11 +405,7 @@ export function StudyPlanDetail({
             value={itemUrl}
             onChange={(e) => setItemUrl(e.target.value)}
           />
-          <button
-            type="submit"
-            className="btn"
-            disabled={!itemTitle.trim()}
-          >
+          <button type="submit" className="btn" disabled={!itemTitle.trim()}>
             Add Item
           </button>
         </form>
@@ -381,8 +415,7 @@ export function StudyPlanDetail({
         <StudyPlanModal
           initial={plan}
           onClose={() => setEditingMeta(false)}
-          onCreate={async () => undefined}
-          onUpdate={onUpdatePlan}
+          onSubmit={(payload) => onUpdatePlan(plan.id, payload)}
         />
       )}
     </section>

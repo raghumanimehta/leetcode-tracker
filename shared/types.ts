@@ -60,6 +60,8 @@ export interface StudyPlan {
   title: string;
   targetCompany: string;
   why: string;
+  researchSummary?: string;
+  searchQueries?: string[];
   dueDate: string | null;
   problemIds: string[];
   otherItems: StudyPlanItem[];
@@ -70,6 +72,8 @@ export interface CreateStudyPlanInput {
   title: string;
   targetCompany?: string;
   why?: string;
+  researchSummary?: string;
+  searchQueries?: string[];
   dueDate?: string | null;
   problemIds?: string[];
   otherItems?: StudyPlanItemInput[];
@@ -87,6 +91,34 @@ export interface UpdateStudyPlanInput {
 }
 
 export type CliProviderId = 'antigravity' | 'codex' | 'claude';
+
+export interface CliProviderMeta {
+  id: CliProviderId;
+  label: string;
+  defaultBinary: string;
+  route: string;
+}
+
+export const CLI_PROVIDERS: readonly CliProviderMeta[] = [
+  {
+    id: 'antigravity',
+    label: 'Antigravity CLI',
+    defaultBinary: 'agy',
+    route: '/api/cli/antigravity',
+  },
+  {
+    id: 'codex',
+    label: 'Codex CLI',
+    defaultBinary: 'codex',
+    route: '/api/cli/codex',
+  },
+  {
+    id: 'claude',
+    label: 'Claude Code CLI',
+    defaultBinary: 'claude',
+    route: '/api/cli/claude',
+  },
+] as const;
 
 export interface CliProviderStatus {
   id: CliProviderId;
@@ -106,31 +138,9 @@ export interface CliRunRequest {
   roleTitle?: string;
   dueDate?: string;
   jobDescription?: string;
+  onlyUnsolved?: boolean;
   customInstructions?: string;
 }
-
-export type CliStreamEvent =
-  | {
-      type: 'start';
-      provider: CliProviderId;
-      command: string;
-      args: string[];
-      displayCommand: string;
-    }
-  | { type: 'stdout'; chunk: string }
-  | { type: 'stderr'; chunk: string }
-  | {
-      type: 'applied';
-      summary: string;
-      createdProblemIds: string[];
-      reusedProblemIds: string[];
-      solvedBeforeProblemIds: string[];
-      updatedProblemIds: string[];
-      studyPlanId?: string;
-      studyPlanTitle?: string;
-    }
-  | { type: 'done'; exitCode: number | null; signal: string | null }
-  | { type: 'error'; message: string };
 
 export interface ProposedProblem {
   leetcodeNumber?: number | null;
@@ -153,6 +163,7 @@ export interface ProposedStudyPlan {
   title: string;
   targetCompany?: string;
   why: string;
+  researchSummary?: string;
   dueDate?: string | null;
   problems: ProposedProblem[];
   otherItems: ProposedStudyPlanItem[];
@@ -172,6 +183,7 @@ export interface ProposedProblemUpdate {
 
 export interface ProposedFreeformActions {
   summary: string;
+  researchSummary?: string;
   addProblems?: ProposedProblem[];
   updateProblems?: ProposedProblemUpdate[];
   createStudyPlan?: ProposedStudyPlan | null;
@@ -185,4 +197,25 @@ export interface ApplyProposalResult {
   updatedProblemIds: string[];
   studyPlanId?: string;
   studyPlanTitle?: string;
+  researchSummary?: string;
+  searchQueries?: string[];
 }
+
+export type CliStreamEvent =
+  | {
+      type: 'start';
+      provider: CliProviderId;
+      command: string;
+      displayCommand: string;
+    }
+  | {
+      type: 'progress';
+      stage: 'researching' | 'searching' | 'applying';
+      message: string;
+      searchQuery?: string;
+    }
+  | { type: 'stdout'; chunk: string }
+  | { type: 'stderr'; chunk: string }
+  | ({ type: 'applied' } & ApplyProposalResult)
+  | { type: 'done'; exitCode: number | null; signal: string | null }
+  | { type: 'error'; message: string };

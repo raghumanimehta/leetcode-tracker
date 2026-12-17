@@ -1,22 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import type {
-  CreateStudyPlanInput,
-  StudyPlan,
-  UpdateStudyPlanInput,
-} from '../../shared/types';
+import type { CreateStudyPlanInput, StudyPlan } from '../../shared/types';
 
 interface StudyPlanModalProps {
   initial?: StudyPlan | null;
   onClose: () => void;
-  onCreate: (input: CreateStudyPlanInput) => Promise<void>;
-  onUpdate: (id: string, patch: UpdateStudyPlanInput) => Promise<void>;
+  onSubmit: (payload: CreateStudyPlanInput) => Promise<void>;
 }
 
 export function StudyPlanModal({
   initial,
   onClose,
-  onCreate,
-  onUpdate,
+  onSubmit,
 }: StudyPlanModalProps) {
   const [title, setTitle] = useState(initial?.title ?? '');
   const [targetCompany, setTargetCompany] = useState(
@@ -32,17 +26,12 @@ export function StudyPlanModal({
     setError(null);
     setSaving(true);
     try {
-      const payload = {
+      await onSubmit({
         title: title.trim(),
         targetCompany: targetCompany.trim(),
         dueDate: dueDate.trim() || null,
         why,
-      };
-      if (initial) {
-        await onUpdate(initial.id, payload);
-      } else {
-        await onCreate(payload);
-      }
+      });
       onClose();
     } catch (err) {
       setError(
@@ -54,16 +43,26 @@ export function StudyPlanModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div
+      className="modal-backdrop"
+      onClick={() => {
+        if (!saving) onClose();
+      }}
+    >
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>{initial ? 'Edit Study Plan' : 'New Study Plan'}</h2>
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={saving}
+            onClick={onClose}
+          >
             ✕
           </button>
         </div>
 
-        {error && <div className="error-banner">{error}</div>}
+        {error && <div className="banner error-banner">{error}</div>}
 
         <form className="form-grid" onSubmit={handleSubmit}>
           <div className="field">
@@ -115,7 +114,12 @@ export function StudyPlanModal({
           </div>
 
           <div className="form-actions">
-            <button type="button" className="btn" onClick={onClose}>
+            <button
+              type="button"
+              className="btn"
+              disabled={saving}
+              onClick={onClose}
+            >
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={saving}>

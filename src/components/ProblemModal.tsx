@@ -96,16 +96,26 @@ export function ProblemModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div
+      className="modal-backdrop"
+      onClick={() => {
+        if (!saving) onClose();
+      }}
+    >
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>{initial ? 'Edit Problem' : 'Add Problem'}</h2>
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={saving}
+            onClick={onClose}
+          >
             ✕
           </button>
         </div>
 
-        {error && <div className="error-banner">{error}</div>}
+        {error && <div className="banner error-banner">{error}</div>}
 
         <form className="form-grid" onSubmit={handleSubmit}>
           <div className="form-row">
@@ -242,7 +252,12 @@ export function ProblemModal({
           </div>
 
           <div className="form-actions">
-            <button type="button" className="btn" onClick={onClose}>
+            <button
+              type="button"
+              className="btn"
+              disabled={saving}
+              onClick={onClose}
+            >
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={saving}>

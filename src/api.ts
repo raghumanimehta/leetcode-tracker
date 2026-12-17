@@ -1,44 +1,61 @@
-import type {
-  CliProviderId,
-  CliProviderStatus,
-  CliRunRequest,
-  CliStreamEvent,
-  CreateProblemInput,
-  CreateStudyPlanInput,
-  Problem,
-  ProblemsMap,
-  StudyPlan,
-  UpdateProblemInput,
-  UpdateStudyPlanInput,
+import {
+  CLI_PROVIDERS,
+  type CliProviderId,
+  type CliProviderStatus,
+  type CliRunRequest,
+  type CliStreamEvent,
+  type CreateProblemInput,
+  type CreateStudyPlanInput,
+  type Problem,
+  type ProblemsMap,
+  type StudyPlan,
+  type UpdateProblemInput,
+  type UpdateStudyPlanInput,
 } from '../shared/types';
 
-export const CLI_ROUTES: Record<CliProviderId, string> = {
-  antigravity: '/api/cli/antigravity',
-  codex: '/api/cli/codex',
-  claude: '/api/cli/claude',
-};
+const CLI_ROUTE_BY_ID: Record<CliProviderId, string> = Object.fromEntries(
+  CLI_PROVIDERS.map((p) => [p.id, p.route]),
+) as Record<CliProviderId, string>;
+
+async function readErrorMessage(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: string };
+    if (body.error) return body.error;
+  } catch {
+    // ignore non-JSON error bodies
+  }
+  return `Request failed (${res.status})`;
+}
+
+function emitSseLines(
+  lines: string[],
+  onEvent: (event: CliStreamEvent) => void,
+): void {
+  for (const line of lines) {
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice(5).trim();
+    if (!payload) continue;
+    try {
+      onEvent(JSON.parse(payload) as CliStreamEvent);
+    } catch {
+      // ignore malformed SSE payload
+    }
+  }
+}
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
-    ...init,
-  });
-
-  if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    try {
-      const body = (await res.json()) as { error?: string };
-      if (body.error) message = body.error;
-    } catch {
-      // ignore non-JSON error bodies
-    }
-    throw new Error(message);
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
   }
 
+  const res = await fetch(url, { ...init, headers });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res));
+  }
   if (res.status === 204) {
     return undefined as T;
   }
-
   return (await res.json()) as T;
 }
 
@@ -92,8 +109,7 @@ export const api = {
     onEvent: (event: CliStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<void> => {
-    const route = CLI_ROUTES[provider];
-    const res = await fetch(route, {
+    const res = await fetch(CLI_ROUTE_BY_ID[provider], {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
@@ -101,16 +117,8 @@ export const api = {
     });
 
     if (!res.ok) {
-      let message = `Request failed (${res.status})`;
-      try {
-        const body = (await res.json()) as { error?: string };
-        if (body.error) message = body.error;
-      } catch {
-        // ignore non-JSON error bodies
-      }
-      throw new Error(message);
+      throw new Error(await readErrorMessage(res));
     }
-
     if (!res.body) {
       throw new Error('Streaming response body unavailable');
     }
@@ -119,39 +127,23 @@ export const api = {
     const decoder = new TextDecoder();
     let buffer = '';
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
 
-      const frames = buffer.split(/\r?\n\r?\n/);
-      buffer = frames.pop() ?? '';
-
-      for (const frame of frames) {
-        const lines = frame.split(/\r?\n/);
-        for (const line of lines) {
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (!payload) continue;
-          try {
-            onEvent(JSON.parse(payload) as CliStreamEvent);
-          } catch {
-            // ignore malformed SSE event payload
-          }
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop() ?? '';
+        for (const frame of frames) {
+          emitSseLines(frame.split(/\r?\n/), onEvent);
         }
       }
-    }
 
-    buffer += decoder.decode();
-    for (const line of buffer.split(/\r?\n/)) {
-      if (!line.startsWith('data:')) continue;
-      const payload = line.slice(5).trim();
-      if (!payload) continue;
-      try {
-        onEvent(JSON.parse(payload) as CliStreamEvent);
-      } catch {
-        // ignore malformed trailing SSE event payload
-      }
+      buffer += decoder.decode();
+      emitSseLines(buffer.split(/\r?\n/), onEvent);
+    } finally {
+      reader.releaseLock();
     }
   },
 };

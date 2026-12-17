@@ -1,18 +1,21 @@
 import crypto from 'node:crypto';
 import type {
   ApplyProposalResult,
-  Difficulty,
   Problem,
   ProblemsMap,
   ProposedFreeformActions,
   ProposedProblem,
   ProposedStudyPlan,
   StudyPlanItemInput,
-  UpdateProblemInput,
 } from '../shared/types';
-import { LocalStore, StoreError } from './store';
+import {
+  isValidDifficulty,
+  isValidLeetCodeNumber,
+  LocalStore,
+  StoreError,
+} from './store';
 
-// Fixed RFC 4122 namespace UUID (URL namespace: 6ba7b811-9dad-11d1-80b4-00c04fd430c8)
+// Fixed RFC 4122 URL namespace UUID: 6ba7b811-9dad-11d1-80b4-00c04fd430c8
 const UUID_V5_NAMESPACE_BYTES = Buffer.from(
   '6ba7b8119dad11d180b400c04fd430c8',
   'hex',
@@ -26,9 +29,7 @@ export function deterministicUuid(namespaceKey: string): string {
     .digest();
 
   const bytes = Buffer.from(hash.subarray(0, 16));
-  // RFC 4122 version 5
   bytes[6] = (bytes[6] & 0x0f) | 0x50;
-  // RFC 4122 variant 10xx
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
 
   const hex = bytes.toString('hex');
@@ -47,18 +48,12 @@ export function normalizeLeetCodeUrl(url: string): string {
 export function canonicalProblemKey(
   problem: Pick<ProposedProblem, 'leetcodeNumber' | 'url' | 'title'>,
 ): string {
-  if (
-    typeof problem.leetcodeNumber === 'number' &&
-    Number.isInteger(problem.leetcodeNumber) &&
-    problem.leetcodeNumber > 0
-  ) {
+  if (isValidLeetCodeNumber(problem.leetcodeNumber)) {
     return `problem:lc:${problem.leetcodeNumber}`;
   }
-
   if (typeof problem.url === 'string' && problem.url.trim()) {
     return `problem:url:${normalizeLeetCodeUrl(problem.url)}`;
   }
-
   return `problem:title:${problem.title.trim().toLowerCase()}`;
 }
 
@@ -68,36 +63,29 @@ export function findExistingProblem(
 ): Problem | undefined {
   const list = Object.values(problems);
 
-  // 1. Exact positive integer leetcodeNumber match
-  if (
-    typeof candidate.leetcodeNumber === 'number' &&
-    Number.isInteger(candidate.leetcodeNumber) &&
-    candidate.leetcodeNumber > 0
-  ) {
+  if (isValidLeetCodeNumber(candidate.leetcodeNumber)) {
     const byNumber = list.find(
       (p) => p.leetcodeNumber === candidate.leetcodeNumber,
     );
     if (byNumber) return byNumber;
   }
 
-  // 2. Normalized URL match
-  const normalizedCandidateUrl =
+  const normalizedUrl =
     typeof candidate.url === 'string' ? normalizeLeetCodeUrl(candidate.url) : '';
-  if (normalizedCandidateUrl) {
+  if (normalizedUrl) {
     const byUrl = list.find(
-      (p) => p.url && normalizeLeetCodeUrl(p.url) === normalizedCandidateUrl,
+      (p) => p.url && normalizeLeetCodeUrl(p.url) === normalizedUrl,
     );
     if (byUrl) return byUrl;
   }
 
-  // 3. Case-insensitive trimmed title match
-  const normalizedCandidateTitle =
+  const normalizedTitle =
     typeof candidate.title === 'string'
       ? candidate.title.trim().toLowerCase()
       : '';
-  if (normalizedCandidateTitle) {
+  if (normalizedTitle) {
     const byTitle = list.find(
-      (p) => p.title.trim().toLowerCase() === normalizedCandidateTitle,
+      (p) => p.title.trim().toLowerCase() === normalizedTitle,
     );
     if (byTitle) return byTitle;
   }
@@ -118,7 +106,6 @@ const PROPOSED_PROBLEM_SCHEMA: Record<string, unknown> = {
     },
     topics: { type: 'array', items: { type: 'string' } },
     companies: { type: 'array', items: { type: 'string' } },
-    notes: { type: 'string' },
   },
 };
 
@@ -135,32 +122,25 @@ const PROPOSED_STUDY_PLAN_ITEM_SCHEMA: Record<string, unknown> = {
 
 export const STUDY_PLAN_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
-  required: ['title', 'why', 'problems', 'otherItems'],
+  required: ['title', 'why', 'researchSummary', 'problems', 'otherItems'],
   properties: {
     title: { type: 'string' },
     targetCompany: { type: 'string' },
     why: { type: 'string' },
+    researchSummary: { type: 'string' },
     dueDate: { type: ['string', 'null'] },
-    problems: {
-      type: 'array',
-      items: PROPOSED_PROBLEM_SCHEMA,
-    },
-    otherItems: {
-      type: 'array',
-      items: PROPOSED_STUDY_PLAN_ITEM_SCHEMA,
-    },
+    problems: { type: 'array', items: PROPOSED_PROBLEM_SCHEMA },
+    otherItems: { type: 'array', items: PROPOSED_STUDY_PLAN_ITEM_SCHEMA },
   },
 };
 
 export const FREEFORM_ACTIONS_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
-  required: ['summary'],
+  required: ['summary', 'researchSummary'],
   properties: {
     summary: { type: 'string' },
-    addProblems: {
-      type: 'array',
-      items: PROPOSED_PROBLEM_SCHEMA,
-    },
+    researchSummary: { type: 'string' },
+    addProblems: { type: 'array', items: PROPOSED_PROBLEM_SCHEMA },
     updateProblems: {
       type: 'array',
       items: {
@@ -169,10 +149,7 @@ export const FREEFORM_ACTIONS_JSON_SCHEMA: Record<string, unknown> = {
           leetcodeNumber: { type: ['integer', 'null'] },
           title: { type: 'string' },
           url: { type: 'string' },
-          difficulty: {
-            type: ['string', 'null'],
-            enum: ['Easy', 'Medium', 'Hard', null],
-          },
+          difficulty: { type: 'string', enum: ['Easy', 'Medium', 'Hard'] },
           addTopics: { type: 'array', items: { type: 'string' } },
           addCompanies: { type: 'array', items: { type: 'string' } },
           solved: { type: 'boolean' },
@@ -187,114 +164,99 @@ export const FREEFORM_ACTIONS_JSON_SCHEMA: Record<string, unknown> = {
   },
 };
 
-function parseValidLeetCodeNumber(value?: number | null): number | undefined {
-  if (typeof value === 'number' && Number.isInteger(value) && value > 0) {
-    return value;
-  }
-  return undefined;
-}
-
-function parseValidDifficulty(value?: Difficulty | null | string): Difficulty | undefined {
-  if (value === 'Easy' || value === 'Medium' || value === 'Hard') {
-    return value;
-  }
-  return undefined;
-}
-
-function mergeStringList(existing: string[], additions: readonly string[]): string[] {
+function mergeStringList(...lists: ReadonlyArray<readonly string[]>): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
-
-  for (const item of existing) {
-    const trimmed = typeof item === 'string' ? item.trim() : '';
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      result.push(trimmed);
+  for (const list of lists) {
+    for (const item of list) {
+      const trimmed = typeof item === 'string' ? item.trim() : '';
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(trimmed);
+      }
     }
   }
-
-  for (const item of additions) {
-    const trimmed = typeof item === 'string' ? item.trim() : '';
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      result.push(trimmed);
-    }
-  }
-
   return result;
 }
 
 function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
+  return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
 function pushUnique(target: string[], id: string): void {
-  if (!target.includes(id)) {
-    target.push(id);
-  }
+  if (!target.includes(id)) target.push(id);
 }
 
-async function reconcileProposedProblem(
-  store: LocalStore,
-  currentProblems: ProblemsMap,
+interface ReconcileTracking {
+  createdProblemIds: string[];
+  reusedProblemIds: string[];
+  solvedBeforeProblemIds: string[];
+}
+
+function reconcileProblemInMap(
+  problems: ProblemsMap,
   item: ProposedProblem,
-  extraCompanies: string[],
-  tracking: {
-    createdProblemIds: string[];
-    reusedProblemIds: string[];
-    solvedBeforeProblemIds: string[];
-  },
-): Promise<string | null> {
+  tracking: ReconcileTracking,
+  now: string,
+  onlyUnsolved: boolean,
+): { id: string | null; changed: boolean; skippedSolved: boolean } {
   const title = typeof item?.title === 'string' ? item.title.trim() : '';
   const url = typeof item?.url === 'string' ? item.url.trim() : '';
   if (!title || !url) {
-    return null;
+    return { id: null, changed: false, skippedSolved: false };
   }
 
-  const validLcNumber = parseValidLeetCodeNumber(item.leetcodeNumber);
-  const validDifficulty = parseValidDifficulty(item.difficulty);
+  const validLcNumber = isValidLeetCodeNumber(item.leetcodeNumber)
+    ? item.leetcodeNumber
+    : undefined;
+  const validDifficulty = isValidDifficulty(item.difficulty)
+    ? item.difficulty
+    : undefined;
   const itemTopics = Array.isArray(item.topics) ? item.topics : [];
   const itemCompanies = Array.isArray(item.companies) ? item.companies : [];
-  const candidateCompanies = [...itemCompanies, ...extraCompanies];
 
-  const existing = findExistingProblem(currentProblems, {
-    leetcodeNumber: validLcNumber,
-    title,
-    url,
-  });
+  const candidateId = deterministicUuid(
+    canonicalProblemKey({ leetcodeNumber: validLcNumber, title, url }),
+  );
+  const existing =
+    findExistingProblem(problems, {
+      leetcodeNumber: validLcNumber,
+      title,
+      url,
+    }) ?? problems[candidateId];
 
   if (existing) {
-    const mergedCompanies = mergeStringList(
-      existing.companies,
-      candidateCompanies,
-    );
+    if (onlyUnsolved && existing.solved) {
+      return { id: null, changed: false, skippedSolved: true };
+    }
+
+    let changed = false;
+    const updated: Problem = { ...existing };
+    const mergedCompanies = mergeStringList(existing.companies, itemCompanies);
     const mergedTopics = mergeStringList(existing.topics, itemTopics);
 
-    const patch: UpdateProblemInput = {};
     if (!arraysEqual(existing.companies, mergedCompanies)) {
-      patch.companies = mergedCompanies;
+      updated.companies = mergedCompanies;
+      changed = true;
     }
     if (!arraysEqual(existing.topics, mergedTopics)) {
-      patch.topics = mergedTopics;
+      updated.topics = mergedTopics;
+      changed = true;
     }
     if (existing.leetcodeNumber === undefined && validLcNumber !== undefined) {
-      patch.leetcodeNumber = validLcNumber;
+      updated.leetcodeNumber = validLcNumber;
+      changed = true;
     }
     if (existing.difficulty === undefined && validDifficulty !== undefined) {
-      patch.difficulty = validDifficulty;
+      updated.difficulty = validDifficulty;
+      changed = true;
     }
 
-    if (Object.keys(patch).length > 0) {
-      const updated = await store.updateProblem(existing.id, patch);
-      currentProblems[existing.id] = updated;
+    if (changed) {
+      updated.updatedAt = now;
+      problems[existing.id] = updated;
     }
 
     if (!tracking.createdProblemIds.includes(existing.id)) {
@@ -303,45 +265,38 @@ async function reconcileProposedProblem(
     if (existing.solved) {
       pushUnique(tracking.solvedBeforeProblemIds, existing.id);
     }
-
-    return existing.id;
+    return { id: existing.id, changed, skippedSolved: false };
   }
 
-  const id = deterministicUuid(
-    canonicalProblemKey({
-      leetcodeNumber: validLcNumber,
-      title,
-      url,
-    }),
-  );
-
-  const created = await store.createProblem({
-    id,
-    ...(validLcNumber !== undefined ? { leetcodeNumber: validLcNumber } : {}),
+  const created: Problem = {
+    id: candidateId,
     title,
     url,
-    ...(validDifficulty !== undefined ? { difficulty: validDifficulty } : {}),
-    topics: mergeStringList([], itemTopics),
-    companies: mergeStringList([], candidateCompanies),
+    topics: mergeStringList(itemTopics),
+    companies: mergeStringList(itemCompanies),
     solved: false,
     revise: false,
-    notes: typeof item.notes === 'string' ? item.notes : '',
-  });
+    notes: '',
+    updatedAt: now,
+    ...(validLcNumber !== undefined ? { leetcodeNumber: validLcNumber } : {}),
+    ...(validDifficulty !== undefined ? { difficulty: validDifficulty } : {}),
+  };
 
-  currentProblems[created.id] = created;
-  pushUnique(tracking.createdProblemIds, created.id);
-  return created.id;
+  problems[candidateId] = created;
+  pushUnique(tracking.createdProblemIds, candidateId);
+  return { id: candidateId, changed: true, skippedSolved: false };
 }
 
 export async function applyStudyPlanProposal(
   store: LocalStore,
   proposal: ProposedStudyPlan,
   fallbackDueDate?: string,
+  searchQueries?: string[],
+  onlyUnsolved = false,
 ): Promise<ApplyProposalResult> {
   if (!proposal || typeof proposal !== 'object') {
     throw new StoreError(400, 'Study plan proposal must be an object');
   }
-
   const title = typeof proposal.title === 'string' ? proposal.title.trim() : '';
   if (!title) {
     throw new StoreError(400, 'Study plan proposal title is required');
@@ -354,30 +309,46 @@ export async function applyStudyPlanProposal(
     typeof proposal.targetCompany === 'string'
       ? proposal.targetCompany.trim()
       : '';
-  const extraCompanies = targetCompany ? [targetCompany] : [];
+  const now = new Date().toISOString();
 
-  const currentProblems: ProblemsMap = { ...(await store.getProblems()) };
-  const createdProblemIds: string[] = [];
-  const reusedProblemIds: string[] = [];
-  const solvedBeforeProblemIds: string[] = [];
-  const resolvedProblemIds: string[] = [];
+  const {
+    createdProblemIds,
+    reusedProblemIds,
+    solvedBeforeProblemIds,
+    resolvedProblemIds,
+    skippedSolvedCount,
+  } = await store.applyProblemsBatch((problems) => {
+    const tracking: ReconcileTracking = {
+      createdProblemIds: [],
+      reusedProblemIds: [],
+      solvedBeforeProblemIds: [],
+    };
+    const resolved: string[] = [];
+    let anyChanged = false;
+    let skipped = 0;
 
-  for (const item of proposal.problems) {
-    const resolvedId = await reconcileProposedProblem(
-      store,
-      currentProblems,
-      item,
-      extraCompanies,
-      {
-        createdProblemIds,
-        reusedProblemIds,
-        solvedBeforeProblemIds,
-      },
-    );
-    if (resolvedId) {
-      pushUnique(resolvedProblemIds, resolvedId);
+    for (const item of proposal.problems) {
+      const outcome = reconcileProblemInMap(
+        problems,
+        item,
+        tracking,
+        now,
+        onlyUnsolved,
+      );
+      if (outcome.changed) anyChanged = true;
+      if (outcome.skippedSolved) skipped += 1;
+      if (outcome.id) pushUnique(resolved, outcome.id);
     }
-  }
+
+    return {
+      changed: anyChanged,
+      result: {
+        ...tracking,
+        resolvedProblemIds: resolved,
+        skippedSolvedCount: skipped,
+      },
+    };
+  });
 
   const rawOtherItems = Array.isArray(proposal.otherItems)
     ? proposal.otherItems
@@ -388,23 +359,22 @@ export async function applyStudyPlanProposal(
     )
     .map((item, idx) => {
       const itemTitle = item.title.trim();
-      const normalized: StudyPlanItemInput = {
+      return {
         id: deterministicUuid(
           `plan-item:${title.toLowerCase()}:${itemTitle.toLowerCase()}:${idx}`,
         ),
         title: itemTitle,
         done: false,
+        ...(typeof item.category === 'string' && item.category.trim()
+          ? { category: item.category.trim() }
+          : {}),
+        ...(typeof item.url === 'string' && item.url.trim()
+          ? { url: item.url.trim() }
+          : {}),
+        ...(typeof item.notes === 'string' && item.notes.trim()
+          ? { notes: item.notes.trim() }
+          : {}),
       };
-      if (typeof item.category === 'string' && item.category.trim()) {
-        normalized.category = item.category.trim();
-      }
-      if (typeof item.url === 'string' && item.url.trim()) {
-        normalized.url = item.url.trim();
-      }
-      if (typeof item.notes === 'string' && item.notes.trim()) {
-        normalized.notes = item.notes.trim();
-      }
-      return normalized;
     });
 
   const dueDate =
@@ -416,12 +386,18 @@ export async function applyStudyPlanProposal(
     title,
     targetCompany,
     why: typeof proposal.why === 'string' ? proposal.why.trim() : '',
+    researchSummary: proposal.researchSummary,
+    searchQueries,
     dueDate,
     problemIds: resolvedProblemIds,
     otherItems,
   });
 
-  const summary = `Created study plan "${studyPlan.title}" with ${resolvedProblemIds.length} problems (${createdProblemIds.length} new, ${reusedProblemIds.length} reused, ${solvedBeforeProblemIds.length} already solved before)${otherItems.length > 0 ? ` and ${otherItems.length} non-LeetCode prep items` : ''}.`;
+  const skippedNote =
+    skippedSolvedCount > 0
+      ? `, filtered out ${skippedSolvedCount} already solved`
+      : '';
+  const summary = `Created study plan "${studyPlan.title}" with ${resolvedProblemIds.length} problems (${createdProblemIds.length} new, ${reusedProblemIds.length} reused, ${solvedBeforeProblemIds.length} already solved before${skippedNote})${otherItems.length > 0 ? ` and ${otherItems.length} non-LeetCode prep items` : ''}.`;
 
   return {
     summary,
@@ -431,144 +407,166 @@ export async function applyStudyPlanProposal(
     updatedProblemIds: [],
     studyPlanId: studyPlan.id,
     studyPlanTitle: studyPlan.title,
+    ...(studyPlan.researchSummary
+      ? { researchSummary: studyPlan.researchSummary }
+      : {}),
+    ...(studyPlan.searchQueries
+      ? { searchQueries: studyPlan.searchQueries }
+      : {}),
   };
 }
 
 export async function applyFreeformActionsProposal(
   store: LocalStore,
   proposal: ProposedFreeformActions,
+  searchQueries?: string[],
 ): Promise<ApplyProposalResult> {
   if (!proposal || typeof proposal !== 'object') {
     throw new StoreError(400, 'Freeform actions proposal must be an object');
   }
 
-  const currentProblems: ProblemsMap = { ...(await store.getProblems()) };
-  const createdProblemIds: string[] = [];
-  const reusedProblemIds: string[] = [];
-  const solvedBeforeProblemIds: string[] = [];
-  const updatedProblemIds: string[] = [];
+  const now = new Date().toISOString();
 
-  if (Array.isArray(proposal.addProblems)) {
-    for (const item of proposal.addProblems) {
-      await reconcileProposedProblem(store, currentProblems, item, [], {
-        createdProblemIds,
-        reusedProblemIds,
-        solvedBeforeProblemIds,
-      });
-    }
-  }
+  const {
+    createdProblemIds,
+    reusedProblemIds,
+    solvedBeforeProblemIds,
+    updatedProblemIds,
+  } = await store.applyProblemsBatch((problems) => {
+    const tracking: ReconcileTracking = {
+      createdProblemIds: [],
+      reusedProblemIds: [],
+      solvedBeforeProblemIds: [],
+    };
+    const updatedIds: string[] = [];
+    let anyChanged = false;
 
-  if (Array.isArray(proposal.updateProblems)) {
-    for (const upd of proposal.updateProblems) {
-      if (!upd || typeof upd !== 'object') continue;
-      const existing = findExistingProblem(currentProblems, {
-        leetcodeNumber: parseValidLeetCodeNumber(upd.leetcodeNumber),
-        title: upd.title,
-        url: upd.url,
-      });
-      if (!existing) continue;
-
-      const patch: UpdateProblemInput = {};
-
-      if (Array.isArray(upd.addTopics) && upd.addTopics.length > 0) {
-        const mergedTopics = mergeStringList(existing.topics, upd.addTopics);
-        if (!arraysEqual(existing.topics, mergedTopics)) {
-          patch.topics = mergedTopics;
-        }
-      }
-
-      if (Array.isArray(upd.addCompanies) && upd.addCompanies.length > 0) {
-        const mergedCompanies = mergeStringList(
-          existing.companies,
-          upd.addCompanies,
+    if (Array.isArray(proposal.addProblems)) {
+      for (const item of proposal.addProblems) {
+        const outcome = reconcileProblemInMap(
+          problems,
+          item,
+          tracking,
+          now,
+          false,
         );
-        if (!arraysEqual(existing.companies, mergedCompanies)) {
-          patch.companies = mergedCompanies;
-        }
-      }
-
-      if (typeof upd.solved === 'boolean' && upd.solved !== existing.solved) {
-        patch.solved = upd.solved;
-      }
-
-      if (typeof upd.revise === 'boolean' && upd.revise !== existing.revise) {
-        patch.revise = upd.revise;
-      }
-
-      if (upd.difficulty !== undefined) {
-        if (upd.difficulty === null) {
-          if (existing.difficulty !== undefined) {
-            patch.difficulty = null;
-          }
-        } else {
-          const validDiff = parseValidDifficulty(upd.difficulty);
-          if (validDiff && validDiff !== existing.difficulty) {
-            patch.difficulty = validDiff;
-          }
-        }
-      }
-
-      if (typeof upd.appendNotes === 'string' && upd.appendNotes.trim()) {
-        const addition = upd.appendNotes.trim();
-        patch.notes = existing.notes.trim()
-          ? `${existing.notes.trimEnd()}\n${addition}`
-          : addition;
-      }
-
-      if (Object.keys(patch).length > 0) {
-        const updated = await store.updateProblem(existing.id, patch);
-        currentProblems[existing.id] = updated;
-        pushUnique(updatedProblemIds, existing.id);
+        if (outcome.changed) anyChanged = true;
       }
     }
-  }
+
+    if (Array.isArray(proposal.updateProblems)) {
+      for (const upd of proposal.updateProblems) {
+        if (!upd || typeof upd !== 'object') continue;
+        const existing = findExistingProblem(problems, {
+          leetcodeNumber: isValidLeetCodeNumber(upd.leetcodeNumber)
+            ? upd.leetcodeNumber
+            : undefined,
+          title: upd.title,
+          url: upd.url,
+        });
+        if (!existing) continue;
+
+        let changed = false;
+        const next: Problem = { ...existing };
+
+        if (Array.isArray(upd.addTopics) && upd.addTopics.length > 0) {
+          const merged = mergeStringList(existing.topics, upd.addTopics);
+          if (!arraysEqual(existing.topics, merged)) {
+            next.topics = merged;
+            changed = true;
+          }
+        }
+        if (Array.isArray(upd.addCompanies) && upd.addCompanies.length > 0) {
+          const merged = mergeStringList(existing.companies, upd.addCompanies);
+          if (!arraysEqual(existing.companies, merged)) {
+            next.companies = merged;
+            changed = true;
+          }
+        }
+        if (typeof upd.solved === 'boolean' && upd.solved !== existing.solved) {
+          next.solved = upd.solved;
+          changed = true;
+        }
+        if (typeof upd.revise === 'boolean' && upd.revise !== existing.revise) {
+          next.revise = upd.revise;
+          changed = true;
+        }
+        if (
+          isValidDifficulty(upd.difficulty) &&
+          upd.difficulty !== existing.difficulty
+        ) {
+          next.difficulty = upd.difficulty;
+          changed = true;
+        }
+        if (typeof upd.appendNotes === 'string' && upd.appendNotes.trim()) {
+          const addition = upd.appendNotes.trim();
+          next.notes = existing.notes.trim()
+            ? `${existing.notes.trimEnd()}\n${addition}`
+            : addition;
+          changed = true;
+        }
+
+        if (changed) {
+          next.updatedAt = now;
+          problems[existing.id] = next;
+          pushUnique(updatedIds, existing.id);
+          anyChanged = true;
+        }
+      }
+    }
+
+    return {
+      changed: anyChanged,
+      result: { ...tracking, updatedProblemIds: updatedIds },
+    };
+  });
 
   let studyPlanId: string | undefined;
   let studyPlanTitle: string | undefined;
+  let planResearchSummary: string | undefined;
 
   if (proposal.createStudyPlan && typeof proposal.createStudyPlan === 'object') {
     const planResult = await applyStudyPlanProposal(
       store,
       proposal.createStudyPlan,
+      undefined,
+      searchQueries,
     );
     for (const id of planResult.createdProblemIds) {
       pushUnique(createdProblemIds, id);
     }
     for (const id of planResult.reusedProblemIds) {
-      if (!createdProblemIds.includes(id)) {
-        pushUnique(reusedProblemIds, id);
-      }
+      if (!createdProblemIds.includes(id)) pushUnique(reusedProblemIds, id);
     }
     for (const id of planResult.solvedBeforeProblemIds) {
       pushUnique(solvedBeforeProblemIds, id);
     }
-    for (const id of planResult.updatedProblemIds) {
-      pushUnique(updatedProblemIds, id);
-    }
     studyPlanId = planResult.studyPlanId;
     studyPlanTitle = planResult.studyPlanTitle;
+    planResearchSummary = planResult.researchSummary;
   }
 
   const baseSummary =
     typeof proposal.summary === 'string' ? proposal.summary.trim() : '';
-  const statsParts: string[] = [];
-  if (createdProblemIds.length > 0) {
-    statsParts.push(`${createdProblemIds.length} new`);
-  }
-  if (reusedProblemIds.length > 0) {
-    statsParts.push(`${reusedProblemIds.length} reused`);
-  }
-  if (updatedProblemIds.length > 0) {
-    statsParts.push(`${updatedProblemIds.length} updated`);
-  }
-  if (studyPlanTitle) {
-    statsParts.push(`created plan "${studyPlanTitle}"`);
-  }
+  const researchSummary =
+    (typeof proposal.researchSummary === 'string' &&
+      proposal.researchSummary.trim()) ||
+    planResearchSummary ||
+    undefined;
+  const cleanedQueries = Array.isArray(searchQueries)
+    ? mergeStringList(searchQueries)
+    : [];
+
+  const stats: string[] = [];
+  if (createdProblemIds.length) stats.push(`${createdProblemIds.length} new`);
+  if (reusedProblemIds.length) stats.push(`${reusedProblemIds.length} reused`);
+  if (updatedProblemIds.length) stats.push(`${updatedProblemIds.length} updated`);
+  if (studyPlanTitle) stats.push(`created plan "${studyPlanTitle}"`);
 
   const summary =
     baseSummary ||
-    (statsParts.length > 0
-      ? `Applied changes (${statsParts.join(', ')}).`
+    (stats.length > 0
+      ? `Applied changes (${stats.join(', ')}).`
       : 'Completed with no data changes.');
 
   return {
@@ -579,5 +577,7 @@ export async function applyFreeformActionsProposal(
     updatedProblemIds,
     ...(studyPlanId ? { studyPlanId } : {}),
     ...(studyPlanTitle ? { studyPlanTitle } : {}),
+    ...(researchSummary ? { researchSummary } : {}),
+    ...(cleanedQueries.length > 0 ? { searchQueries: cleanedQueries } : {}),
   };
 }

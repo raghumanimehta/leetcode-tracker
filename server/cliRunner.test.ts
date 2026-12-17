@@ -731,6 +731,8 @@ describe('CliRunner', () => {
             title: 'Stripe Sprint',
             targetCompany: 'Stripe',
             why: 'Focus on parsing and graphs',
+            researchSummary:
+              'Researched recent Stripe SWE interviews and found heavy emphasis on string parsing and multi-part simulations.',
             dueDate: null,
             problems: [
               {
@@ -752,6 +754,14 @@ describe('CliRunner', () => {
     expect(
       okRun.events.some(
         (e) =>
+          e.type === 'progress' &&
+          e.stage === 'searching' &&
+          e.searchQuery === 'Stripe top LeetCode questions',
+      ),
+    ).toBe(true);
+    expect(
+      okRun.events.some(
+        (e) =>
           e.type === 'stdout' &&
           String(e.chunk ?? '').includes('Stripe top LeetCode questions'),
       ),
@@ -759,6 +769,12 @@ describe('CliRunner', () => {
     const applied = okRun.events.find((e) => e.type === 'applied');
     expect(applied).toBeDefined();
     expect(applied?.createdProblemIds).toHaveLength(1);
+    expect(applied?.researchSummary).toContain('multi-part simulations');
+    expect(applied?.searchQueries).toEqual(['Stripe top LeetCode questions']);
+
+    const savedPlan = await store.getStudyPlan(String(applied?.studyPlanId));
+    expect(savedPlan.researchSummary).toContain('multi-part simulations');
+    expect(savedPlan.searchQueries).toEqual(['Stripe top LeetCode questions']);
 
     const deniedRun = createEventCollector();
     await runner.startRun(
@@ -782,5 +798,17 @@ describe('CliRunner', () => {
     const deniedErr = deniedRun.events.find((e) => e.type === 'error');
     expect(String(deniedErr?.message ?? '')).toMatch(/Bash|denied/i);
     expect(deniedRun.events.some((e) => e.type === 'applied')).toBe(false);
+  });
+
+  it('includes onlyUnsolved filter in buildCliPrompt when enabled', () => {
+    const prompt = buildCliPrompt(
+      {
+        mode: 'study-plan',
+        targetCompany: 'Stripe',
+        onlyUnsolved: true,
+      },
+      { provider: 'antigravity' },
+    );
+    expect(prompt).toMatch(/NOT solved yet/i);
   });
 });
