@@ -124,25 +124,33 @@ export const api = {
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 
-      const frames = buffer.split('\n\n');
+      const frames = buffer.split(/\r?\n\r?\n/);
       buffer = frames.pop() ?? '';
 
       for (const frame of frames) {
-        const lines = frame.split('\n');
+        const lines = frame.split(/\r?\n/);
         for (const line of lines) {
           if (!line.startsWith('data:')) continue;
           const payload = line.slice(5).trim();
           if (!payload) continue;
-          onEvent(JSON.parse(payload) as CliStreamEvent);
+          try {
+            onEvent(JSON.parse(payload) as CliStreamEvent);
+          } catch {
+            // ignore malformed SSE event payload
+          }
         }
       }
     }
 
-    const trailing = buffer.trim();
-    if (trailing.startsWith('data:')) {
-      const payload = trailing.slice(5).trim();
-      if (payload) {
+    buffer += decoder.decode();
+    for (const line of buffer.split(/\r?\n/)) {
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload) continue;
+      try {
         onEvent(JSON.parse(payload) as CliStreamEvent);
+      } catch {
+        // ignore malformed trailing SSE event payload
       }
     }
   },

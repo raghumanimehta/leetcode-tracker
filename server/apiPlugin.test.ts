@@ -7,9 +7,11 @@ import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CliStreamEvent } from '../shared/types';
+import type { Problem, ProblemsMap, StudyPlan } from '../shared/types';
 import { localApiPlugin } from './apiPlugin';
 import { CliRunner } from './cliRunner';
+import { deterministicUuid } from './planApplier';
+import { LocalStore } from './store';
 
 interface TestResponse {
   status: number;
@@ -17,6 +19,8 @@ interface TestResponse {
   rawBody: string;
   body: unknown;
 }
+
+type AnySseEvent = Record<string, unknown> & { type: string };
 
 function dispatch(
   server: ViteDevServer,
@@ -78,12 +82,42 @@ function dispatch(
   });
 }
 
-function parseSseEvents(raw: string): CliStreamEvent[] {
+function parseSseEvents(raw: string): AnySseEvent[] {
   return raw
     .split('\n\n')
     .map((frame) => frame.trim())
     .filter((frame) => frame.startsWith('data:'))
-    .map((frame) => JSON.parse(frame.slice(5).trim()) as CliStreamEvent);
+    .map((frame) => JSON.parse(frame.slice(5).trim()) as AnySseEvent);
+}
+
+async function findStudyPlanFile(
+  dir: string,
+  planId: string,
+): Promise<string | null> {
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const nested = await findStudyPlanFile(fullPath, planId);
+      if (nested) return nested;
+    } else if (
+      entry.isFile() &&
+      entry.name.endsWith('.json') &&
+      entry.name !== 'problems.json'
+    ) {
+      try {
+        const parsed = JSON.parse(await fs.readFile(fullPath, 'utf8')) as {
+          id?: string;
+        };
+        if (parsed.id === planId) {
+          return fullPath;
+        }
+      } catch {
+        // Ignore non-matching/corrupt JSON while searching
+      }
+    }
+  }
+  return null;
 }
 
 describe('localApiPlugin HTTP routes', () => {
@@ -120,9 +154,9 @@ describe('localApiPlugin HTTP routes', () => {
     // 2. Read problems
     const listProbs = await dispatch(server, 'GET', '/api/problems');
     expect(listProbs.status).toBe(200);
-    expect((listProbs.body as Record<string, { title: string }>)[problemId].title).toBe(
-      'Two Sum',
-    );
+    expect(
+      (listProbs.body as Record<string, { title: string }>)[problemId].title,
+    ).toBe('Two Sum');
 
     // 3. Create study plan referencing the problem
     const createdPlan = await dispatch(server, 'POST', '/api/study-plans', {
@@ -154,7 +188,9 @@ describe('localApiPlugin HTTP routes', () => {
       { why: 'Focus on graphs and DP', removeProblemId: problemId },
     );
     expect(patchedPlan.status).toBe(200);
-    expect((patchedPlan.body as { why: string; problemIds: string[] })).toMatchObject({
+    expect(
+      patchedPlan.body as { why: string; problemIds: string[] },
+    ).toMatchObject({
       why: 'Focus on graphs and DP',
       problemIds: [],
     });
@@ -170,11 +206,65 @@ describe('localApiPlugin HTTP routes', () => {
     expect(patchedProb.body).toMatchObject({ solved: true, revise: true });
 
     // 7. Delete both
-    const delPlan = await dispatch(server, 'DELETE', `/api/study-plans/${planId}`);
+    const delPlan = await dispatch(
+      server,
+      'DELETE',
+      `/api/study-plans/${planId}`,
+    );
     expect(delPlan.status).toBe(204);
 
-    const delProb = await dispatch(server, 'DELETE', `/api/problems/${problemId}`);
+    const delProb = await dispatch(
+      server,
+      'DELETE',
+      `/api/problems/${problemId}`,
+    );
     expect(delProb.status).toBe(204);
+  });
+
+  it('defensively normalizes study plan files missing otherItems/why and skips corrupt JSON files', async () => {
+    const createdPlan = await dispatch(server, 'POST', '/api/study-plans', {
+      title: 'Legacy Plan',
+      targetCompany: 'Meta',
+      why: 'Original why',
+      dueDate: '2027-03-01',
+      problemIds: [],
+    });
+    expect(createdPlan.status).toBe(201);
+    const plan = createdPlan.body as StudyPlan;
+
+    const planFilePath = await findStudyPlanFile(tempDir, plan.id);
+    expect(planFilePath).not.toBeNull();
+
+    // Overwrite plan file on disk omitting `otherItems` and `why`
+    await fs.writeFile(
+      planFilePath!,
+      JSON.stringify({
+        id: plan.id,
+        title: 'Legacy Plan',
+        targetCompany: 'Meta',
+        dueDate: '2027-03-01',
+        problemIds: [],
+        updatedAt: plan.updatedAt,
+      }),
+      'utf8',
+    );
+
+    // Add a sibling corrupt JSON file in the same study plans directory
+    const corruptPath = path.join(path.dirname(planFilePath!), 'corrupt.json');
+    await fs.writeFile(corruptPath, '{not valid json!!!', 'utf8');
+
+    const res = await dispatch(server, 'GET', '/api/study-plans');
+    expect(res.status).toBe(200);
+    const plans = res.body as StudyPlan[];
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toMatchObject({
+      id: plan.id,
+      title: 'Legacy Plan',
+      targetCompany: 'Meta',
+      why: '',
+      problemIds: [],
+      otherItems: [],
+    });
   });
 
   it('returns 400 on invalid JSON and 404 on unknown routes', async () => {
@@ -195,8 +285,10 @@ describe('localApiPlugin CLI routes', () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-tracker-cli-'));
     spawnedCalls = [];
 
+    const store = new LocalStore(tempDir);
     const cliRunner = new CliRunner({
       workspaceDir: tempDir,
+      store,
       resolveBinaryFn: async (bin) => `/fake/bin/${bin}`,
       spawnFn: (command, args) => {
         spawnedCalls.push({ command, args });
@@ -209,9 +301,63 @@ describe('localApiPlugin CLI routes', () => {
         child.stderr = new PassThrough();
         child.kill = vi.fn(() => true);
 
+        const binName = path.basename(command);
         queueMicrotask(() => {
-          child.stdout.write(`ran ${path.basename(command)}\n`);
-          child.emit('close', 0, null);
+          if (binName === 'agy') {
+            child.stdout.write(
+              JSON.stringify({
+                type: 'step_update',
+                step_type: 'tool',
+                state: 'ACTIVE',
+                tool_name: 'search_web',
+              }) + '\n',
+            );
+            child.stdout.write(
+              JSON.stringify({
+                type: 'result',
+                status: 'SUCCESS',
+                structured_output: {
+                  title: 'Google Backend Interview Plan',
+                  targetCompany: 'Google',
+                  why: 'Core graph and hash-map interview loop',
+                  dueDate: '2027-05-01',
+                  problems: [
+                    {
+                      leetcodeNumber: 1,
+                      title: 'Two Sum',
+                      url: 'https://leetcode.com/problems/two-sum/?envType=company',
+                      difficulty: 'Easy',
+                      topics: ['Hash Table'],
+                      companies: ['Google'],
+                      notes: 'Should not overwrite existing notes',
+                    },
+                    {
+                      leetcodeNumber: 200,
+                      title: 'Number of Islands',
+                      url: 'https://leetcode.com/problems/number-of-islands/',
+                      difficulty: 'Medium',
+                      topics: ['Graph', 'DFS'],
+                      companies: ['Google'],
+                      notes: 'Practice both BFS and DFS',
+                    },
+                  ],
+                  otherItems: [
+                    {
+                      title: 'Review Google Distributed Systems notes',
+                      category: 'System Design',
+                      notes: 'Focus on replication and consensus',
+                    },
+                  ],
+                },
+              }) + '\n',
+            );
+            child.stdout.end();
+            child.emit('close', 0, null);
+          } else {
+            child.stdout.write(`ran ${binName}\n`);
+            child.stdout.end();
+            child.emit('close', 0, null);
+          }
         });
 
         return child as unknown as ChildProcess;
@@ -234,7 +380,11 @@ describe('localApiPlugin CLI routes', () => {
   it('lists all CLI providers on GET /api/cli/status', async () => {
     const res = await dispatch(server, 'GET', '/api/cli/status');
     expect(res.status).toBe(200);
-    const list = res.body as Array<{ id: string; route: string; available: boolean }>;
+    const list = res.body as Array<{
+      id: string;
+      route: string;
+      available: boolean;
+    }>;
     expect(list.map((s) => s.id)).toEqual(['antigravity', 'codex', 'claude']);
     expect(list.map((s) => s.route)).toEqual([
       '/api/cli/antigravity',
@@ -244,9 +394,119 @@ describe('localApiPlugin CLI routes', () => {
     expect(list.every((s) => s.available)).toBe(true);
   });
 
-  it('routes POST /api/cli/antigravity, /api/cli/codex, and /api/cli/claude to the matching CLI binary', async () => {
+  it('streams SSE events on POST /api/cli/antigravity and persists created/reused problems and study plan', async () => {
+    // Seed 1 existing already-solved problem
+    const seededRes = await dispatch(server, 'POST', '/api/problems', {
+      leetcodeNumber: 1,
+      title: 'Two Sum',
+      url: 'https://leetcode.com/problems/two-sum/',
+      difficulty: 'Easy',
+      topics: ['Array'],
+      companies: ['Meta'],
+      solved: true,
+      revise: true,
+      notes: 'Keep my solved notes',
+    });
+    expect(seededRes.status).toBe(201);
+    const existingProblem = seededRes.body as Problem;
+
+    const res = await dispatch(server, 'POST', '/api/cli/antigravity', {
+      mode: 'study-plan',
+      targetCompany: 'Google',
+      roleTitle: 'Backend SWE',
+      dueDate: '2027-05-01',
+      jobDescription: 'UNIQUE_JD_MARKER_4455',
+      customInstructions: 'Prefer Python solutions',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/event-stream');
+
+    const events = parseSseEvents(res.rawBody);
+
+    // 1. start event with displayCommand
+    expect(events[0]).toMatchObject({
+      type: 'start',
+      provider: 'antigravity',
+      command: 'agy',
+    });
+    expect(typeof events[0].displayCommand).toBe('string');
+    expect((events[0].displayCommand as string).length).toBeGreaterThan(0);
+    expect(events[0].displayCommand as string).not.toContain(
+      'UNIQUE_JD_MARKER_4455',
+    );
+
+    // 2. stdout progress event from search_web step_update
+    const stdoutText = events
+      .filter((e) => e.type === 'stdout')
+      .map((e) => String(e.chunk ?? ''))
+      .join('\n');
+    expect(stdoutText).toMatch(/search_web|search/i);
+
+    // 3. applied event with reused, solvedBefore, created, and studyPlanId
+    const expectedNewProblemId = deterministicUuid('problem:lc:200');
+    const appliedIndex = events.findIndex((e) => e.type === 'applied');
+    const doneIndex = events.findIndex((e) => e.type === 'done');
+    expect(appliedIndex).toBeGreaterThan(0);
+    expect(doneIndex).toBeGreaterThan(appliedIndex);
+
+    const appliedEvent = events[appliedIndex];
+    expect(appliedEvent.reusedProblemIds).toEqual([existingProblem.id]);
+    expect(appliedEvent.solvedBeforeProblemIds).toEqual([existingProblem.id]);
+    expect(appliedEvent.createdProblemIds).toEqual([expectedNewProblemId]);
+    expect(typeof appliedEvent.studyPlanId).toBe('string');
+
+    // 4. done event
+    expect(events[doneIndex]).toEqual({
+      type: 'done',
+      exitCode: 0,
+      signal: null,
+    });
+
+    // 5. Verify GET /api/problems reflects newly created problem & preserved solved: true on existing problem
+    const problemsRes = await dispatch(server, 'GET', '/api/problems');
+    expect(problemsRes.status).toBe(200);
+    const problems = problemsRes.body as ProblemsMap;
+
+    expect(problems[existingProblem.id]).toMatchObject({
+      id: existingProblem.id,
+      solved: true,
+      revise: true,
+      notes: 'Keep my solved notes',
+    });
+    expect(problems[existingProblem.id].companies).toEqual(
+      expect.arrayContaining(['Meta', 'Google']),
+    );
+    expect(problems[existingProblem.id].topics).toEqual(
+      expect.arrayContaining(['Array', 'Hash Table']),
+    );
+
+    expect(problems[expectedNewProblemId]).toMatchObject({
+      id: expectedNewProblemId,
+      leetcodeNumber: 200,
+      title: 'Number of Islands',
+      solved: false,
+      revise: false,
+    });
+
+    // 6. Verify GET /api/study-plans reflects the newly created study plan
+    const plansRes = await dispatch(server, 'GET', '/api/study-plans');
+    expect(plansRes.status).toBe(200);
+    const plans = plansRes.body as StudyPlan[];
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toMatchObject({
+      id: appliedEvent.studyPlanId,
+      title: 'Google Backend Interview Plan',
+      targetCompany: 'Google',
+      dueDate: '2027-05-01',
+      problemIds: [existingProblem.id, expectedNewProblemId],
+    });
+    expect(plans[0].otherItems).toHaveLength(1);
+    expect(plans[0].otherItems[0].done).toBe(false);
+  });
+
+  it('routes POST /api/cli/codex and POST /api/cli/claude to the matching CLI binary', async () => {
     const cases = [
-      { route: '/api/cli/antigravity', provider: 'antigravity', bin: 'agy' },
       { route: '/api/cli/codex', provider: 'codex', bin: 'codex' },
       { route: '/api/cli/claude', provider: 'claude', bin: 'claude' },
     ] as const;
@@ -279,18 +539,18 @@ describe('localApiPlugin CLI routes', () => {
     }
 
     expect(spawnedCalls.map((c) => path.basename(c.command))).toEqual([
-      'agy',
       'codex',
       'claude',
     ]);
+    expect(spawnedCalls[0].args.join(' ')).toContain('Prefer Python solutions');
     expect(spawnedCalls[1].args.join(' ')).toContain('Prefer Python solutions');
   });
 
-  it('rejects invalid methods and missing prompt fields cleanly', async () => {
-    const wrongMethod = await dispatch(server, 'GET', '/api/cli/codex');
+  it('returns 405 on GET /api/cli/antigravity and 400 on empty freeform prompt', async () => {
+    const wrongMethod = await dispatch(server, 'GET', '/api/cli/antigravity');
     expect(wrongMethod.status).toBe(405);
 
-    const missingPrompt = await dispatch(server, 'POST', '/api/cli/claude', {
+    const missingPrompt = await dispatch(server, 'POST', '/api/cli/antigravity', {
       mode: 'freeform',
       prompt: '   ',
     });

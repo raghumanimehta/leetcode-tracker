@@ -17,6 +17,7 @@ export interface Problem {
 export type ProblemsMap = Record<string, Problem>;
 
 export interface CreateProblemInput {
+  id?: string;
   leetcodeNumber?: number;
   title: string;
   url: string;
@@ -109,8 +110,79 @@ export interface CliRunRequest {
 }
 
 export type CliStreamEvent =
-  | { type: 'start'; provider: CliProviderId; command: string; args: string[] }
+  | {
+      type: 'start';
+      provider: CliProviderId;
+      command: string;
+      args: string[];
+      displayCommand: string;
+    }
   | { type: 'stdout'; chunk: string }
   | { type: 'stderr'; chunk: string }
+  | {
+      type: 'applied';
+      summary: string;
+      createdProblemIds: string[];
+      reusedProblemIds: string[];
+      solvedBeforeProblemIds: string[];
+      updatedProblemIds: string[];
+      studyPlanId?: string;
+      studyPlanTitle?: string;
+    }
   | { type: 'done'; exitCode: number | null; signal: string | null }
   | { type: 'error'; message: string };
+
+export interface ProposedProblem {
+  leetcodeNumber?: number | null;
+  title: string;
+  url: string;
+  difficulty?: Difficulty | null;
+  topics?: string[];
+  companies?: string[];
+  notes?: string;
+}
+
+export interface ProposedStudyPlanItem {
+  title: string;
+  url?: string | null;
+  category?: string | null;
+  notes?: string | null;
+}
+
+export interface ProposedStudyPlan {
+  title: string;
+  targetCompany?: string;
+  why: string;
+  dueDate?: string | null;
+  problems: ProposedProblem[];
+  otherItems: ProposedStudyPlanItem[];
+}
+
+export interface ProposedProblemUpdate {
+  leetcodeNumber?: number | null;
+  title?: string;
+  url?: string;
+  difficulty?: Difficulty | null;
+  addTopics?: string[];
+  addCompanies?: string[];
+  solved?: boolean;
+  revise?: boolean;
+  appendNotes?: string;
+}
+
+export interface ProposedFreeformActions {
+  summary: string;
+  addProblems?: ProposedProblem[];
+  updateProblems?: ProposedProblemUpdate[];
+  createStudyPlan?: ProposedStudyPlan | null;
+}
+
+export interface ApplyProposalResult {
+  summary: string;
+  createdProblemIds: string[];
+  reusedProblemIds: string[];
+  solvedBeforeProblemIds: string[];
+  updatedProblemIds: string[];
+  studyPlanId?: string;
+  studyPlanTitle?: string;
+}

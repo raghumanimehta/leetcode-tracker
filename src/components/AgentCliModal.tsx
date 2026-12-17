@@ -125,6 +125,11 @@ export function AgentCliModal({
     onClose();
   }
 
+  function handleBackdropClick() {
+    if (running) return;
+    handleModalClose();
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (running) return;
@@ -154,6 +159,7 @@ export function AgentCliModal({
 
     let exitCode: number | null = null;
     let streamError: string | null = null;
+    let appliedSummary: string | null = null;
 
     try {
       await api.runCli(
@@ -161,11 +167,13 @@ export function AgentCliModal({
         payload,
         (event) => {
           if (event.type === 'start') {
-            setRunCommandPreview(`${event.command} ${event.args.slice(0, -1).join(' ')} <prompt>`);
+            setRunCommandPreview(event.displayCommand || event.command);
           } else if (event.type === 'stdout') {
             appendEntry('stdout', event.chunk);
           } else if (event.type === 'stderr') {
             appendEntry('stderr', event.chunk);
+          } else if (event.type === 'applied') {
+            appliedSummary = event.summary;
           } else if (event.type === 'error') {
             streamError = event.message;
             appendEntry('stderr', `\n[error] ${event.message}\n`);
@@ -182,7 +190,9 @@ export function AgentCliModal({
         await onSuccess();
         setStatusMessage({
           kind: 'success',
-          text: 'Completed! Problems and study plans were reloaded from disk.',
+          text:
+            appliedSummary ??
+            'Completed! Problems and study plans were reloaded from disk.',
         });
       } else {
         setStatusMessage({
@@ -205,8 +215,11 @@ export function AgentCliModal({
     }
   }
 
+  const cliUnavailable = Boolean(activeStatus && !activeStatus.available);
+
   const canSubmit =
     !running &&
+    !cliUnavailable &&
     (mode === 'study-plan'
       ? Boolean(
           targetCompany.trim() || roleTitle.trim() || jobDescription.trim(),
@@ -214,7 +227,7 @@ export function AgentCliModal({
       : Boolean(freeformPrompt.trim()));
 
   return (
-    <div className="modal-backdrop" onClick={handleModalClose}>
+    <div className="modal-backdrop" onClick={handleBackdropClick}>
       <div
         className="modal modal-lg"
         onClick={(e) => e.stopPropagation()}
@@ -276,6 +289,16 @@ export function AgentCliModal({
             </span>
           )}
         </div>
+
+        {cliUnavailable && activeStatus && (
+          <div className="error-banner" role="alert">
+            <span>
+              {activeStatus.label} (<code>{activeStatus.binary}</code>) is not
+              installed or not found on PATH. Install it or choose another CLI
+              provider above.
+            </span>
+          </div>
+        )}
 
         {/* Mode Tabs */}
         <div className="mode-tabs" role="tablist">

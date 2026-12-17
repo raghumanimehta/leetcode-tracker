@@ -62,6 +62,66 @@ function normalizeStudyPlanItems(items?: StudyPlanItemInput[]): StudyPlanItem[] 
   });
 }
 
+function normalizeProblemRecord(key: string, raw: Partial<Problem>): Problem {
+  const normalized: Problem = {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : key,
+    title: typeof raw.title === 'string' ? raw.title : '',
+    url: typeof raw.url === 'string' ? raw.url : '',
+    topics: Array.isArray(raw.topics)
+      ? raw.topics.filter((v): v is string => typeof v === 'string')
+      : [],
+    companies: Array.isArray(raw.companies)
+      ? raw.companies.filter((v): v is string => typeof v === 'string')
+      : [],
+    solved: Boolean(raw.solved),
+    revise: Boolean(raw.revise),
+    notes: typeof raw.notes === 'string' ? raw.notes : '',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+  };
+  if (
+    typeof raw.leetcodeNumber === 'number' &&
+    Number.isInteger(raw.leetcodeNumber) &&
+    raw.leetcodeNumber > 0
+  ) {
+    normalized.leetcodeNumber = raw.leetcodeNumber;
+  }
+  if (
+    raw.difficulty === 'Easy' ||
+    raw.difficulty === 'Medium' ||
+    raw.difficulty === 'Hard'
+  ) {
+    normalized.difficulty = raw.difficulty;
+  }
+  return normalized;
+}
+
+function normalizeStudyPlanRecord(raw: Partial<StudyPlan>): StudyPlan {
+  return {
+    id: typeof raw.id === 'string' ? raw.id : '',
+    title: typeof raw.title === 'string' ? raw.title : '',
+    targetCompany:
+      typeof raw.targetCompany === 'string' ? raw.targetCompany : '',
+    why: typeof raw.why === 'string' ? raw.why : '',
+    dueDate: typeof raw.dueDate === 'string' ? raw.dueDate : null,
+    problemIds: Array.isArray(raw.problemIds)
+      ? raw.problemIds.filter((v): v is string => typeof v === 'string')
+      : [],
+    otherItems: Array.isArray(raw.otherItems)
+      ? raw.otherItems.map((item) => ({
+          id: typeof item?.id === 'string' ? item.id : '',
+          title: typeof item?.title === 'string' ? item.title : '',
+          ...(typeof item?.url === 'string' ? { url: item.url } : {}),
+          ...(typeof item?.category === 'string'
+            ? { category: item.category }
+            : {}),
+          ...(typeof item?.notes === 'string' ? { notes: item.notes } : {}),
+          done: Boolean(item?.done),
+        }))
+      : [],
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+  };
+}
+
 export class LocalStore {
   private readonly problemsFile: string;
   private readonly studyPlansDir: string;
@@ -100,7 +160,17 @@ export class LocalStore {
   private async readProblemsFile(): Promise<ProblemsMap> {
     await this.ensureInitialized();
     const raw = await fs.readFile(this.problemsFile, 'utf-8');
-    return JSON.parse(raw) as ProblemsMap;
+    const parsed = JSON.parse(raw) as Record<string, Partial<Problem>> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const normalized: ProblemsMap = {};
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (entry && typeof entry === 'object') {
+        normalized[key] = normalizeProblemRecord(key, entry);
+      }
+    }
+    return normalized;
   }
 
   private async writeProblemsFile(problems: ProblemsMap): Promise<void> {
@@ -127,6 +197,9 @@ export class LocalStore {
     const title = typeof input.title === 'string' ? input.title.trim() : '';
     const url = typeof input.url === 'string' ? input.url.trim() : '';
 
+    if (input.id !== undefined) {
+      assertUuid(input.id, 'problem ID');
+    }
     if (!title) {
       throw new StoreError(400, 'Problem title is required');
     }
@@ -143,7 +216,7 @@ export class LocalStore {
     return this.enqueueWrite(async () => {
       const problems = await this.readProblemsFile();
       const problem: Problem = {
-        id: crypto.randomUUID(),
+        id: input.id ?? crypto.randomUUID(),
         title,
         url,
         topics: normalizeStringArray(input.topics),
@@ -244,13 +317,25 @@ export class LocalStore {
     const entries = await fs.readdir(this.studyPlansDir);
     const jsonFiles = entries.filter((name) => name.endsWith('.json'));
 
-    const plans = await Promise.all(
-      jsonFiles.map(async (file) => {
-        const raw = await fs.readFile(path.join(this.studyPlansDir, file), 'utf-8');
-        return JSON.parse(raw) as StudyPlan;
+    const parsedPlans = await Promise.all(
+      jsonFiles.map(async (file): Promise<StudyPlan | null> => {
+        try {
+          const raw = await fs.readFile(
+            path.join(this.studyPlansDir, file),
+            'utf-8',
+          );
+          const parsed = JSON.parse(raw) as Partial<StudyPlan> | null;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return null;
+          }
+          return normalizeStudyPlanRecord(parsed);
+        } catch {
+          return null;
+        }
       }),
     );
 
+    const plans = parsedPlans.filter((p): p is StudyPlan => p !== null);
     return plans.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
@@ -258,7 +343,7 @@ export class LocalStore {
     const filePath = this.studyPlanPath(id);
     try {
       const raw = await fs.readFile(filePath, 'utf-8');
-      return JSON.parse(raw) as StudyPlan;
+      return normalizeStudyPlanRecord(JSON.parse(raw) as Partial<StudyPlan>);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         throw new StoreError(404, `Study plan not found: ${id}`);

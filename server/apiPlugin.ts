@@ -40,7 +40,12 @@ function writeSseEvent(res: ServerResponse, event: CliStreamEvent): void {
 
 export function localApiPlugin(dataDir?: string, cliRunner?: CliRunner): Plugin {
   const store = new LocalStore(dataDir ?? path.resolve(process.cwd(), 'data'));
-  const runner = cliRunner ?? new CliRunner({ workspaceDir: process.cwd() });
+  const runner =
+    cliRunner ??
+    new CliRunner({
+      workspaceDir: dataDir ? path.dirname(path.resolve(dataDir)) : process.cwd(),
+      store,
+    });
 
   return {
     name: 'local-api-plugin',
@@ -194,12 +199,19 @@ export function localApiPlugin(dataDir?: string, cliRunner?: CliRunner): Plugin 
 
           sendJson(res, 404, { error: `Unknown API route: ${pathname}` });
         } catch (err) {
+          const message =
+            err instanceof Error ? err.message : 'Internal Server Error';
+          if (res.headersSent) {
+            writeSseEvent(res, { type: 'error', message });
+            if (!res.writableEnded) {
+              res.end();
+            }
+            return;
+          }
           if (err instanceof StoreError) {
             sendJson(res, err.statusCode, { error: err.message });
             return;
           }
-          const message =
-            err instanceof Error ? err.message : 'Internal Server Error';
           sendJson(res, 500, { error: message });
         }
       });
