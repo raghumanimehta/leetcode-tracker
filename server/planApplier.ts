@@ -15,46 +15,27 @@ import {
   StoreError,
 } from './store';
 
-// Fixed RFC 4122 URL namespace UUID: 6ba7b811-9dad-11d1-80b4-00c04fd430c8
-const UUID_V5_NAMESPACE_BYTES = Buffer.from(
-  '6ba7b8119dad11d180b400c04fd430c8',
-  'hex',
-);
+const UUID_V5_NAMESPACE = Buffer.from('6ba7b8119dad11d180b400c04fd430c8', 'hex');
 
-export function deterministicUuid(namespaceKey: string): string {
-  const hash = crypto
-    .createHash('sha1')
-    .update(UUID_V5_NAMESPACE_BYTES)
-    .update(namespaceKey, 'utf8')
-    .digest();
-
-  const bytes = Buffer.from(hash.subarray(0, 16));
+export function deterministicUuid(key: string): string {
+  const bytes = Buffer.from(
+    crypto.createHash('sha1').update(UUID_V5_NAMESPACE).update(key, 'utf8').digest().subarray(0, 16),
+  );
   bytes[6] = (bytes[6] & 0x0f) | 0x50;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
-
-  const hex = bytes.toString('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  const h = bytes.toString('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
 }
 
-export function normalizeLeetCodeUrl(url: string): string {
-  return url
-    .trim()
-    .toLowerCase()
-    .split('#')[0]
-    .split('?')[0]
-    .replace(/\/+$/, '');
-}
+export const normalizeLeetCodeUrl = (url: string): string =>
+  url.trim().toLowerCase().split('#')[0].split('?')[0].replace(/\/+$/, '');
 
 export function canonicalProblemKey(
-  problem: Pick<ProposedProblem, 'leetcodeNumber' | 'url' | 'title'>,
+  p: Pick<ProposedProblem, 'leetcodeNumber' | 'url' | 'title'>,
 ): string {
-  if (isValidLeetCodeNumber(problem.leetcodeNumber)) {
-    return `problem:lc:${problem.leetcodeNumber}`;
-  }
-  if (typeof problem.url === 'string' && problem.url.trim()) {
-    return `problem:url:${normalizeLeetCodeUrl(problem.url)}`;
-  }
-  return `problem:title:${problem.title.trim().toLowerCase()}`;
+  if (isValidLeetCodeNumber(p.leetcodeNumber)) return `problem:lc:${p.leetcodeNumber}`;
+  if (typeof p.url === 'string' && p.url.trim()) return `problem:url:${normalizeLeetCodeUrl(p.url)}`;
+  return `problem:title:${p.title.trim().toLowerCase()}`;
 }
 
 export function findExistingProblem(
@@ -62,34 +43,19 @@ export function findExistingProblem(
   candidate: Partial<Pick<ProposedProblem, 'leetcodeNumber' | 'url' | 'title'>>,
 ): Problem | undefined {
   const list = Object.values(problems);
-
   if (isValidLeetCodeNumber(candidate.leetcodeNumber)) {
-    const byNumber = list.find(
-      (p) => p.leetcodeNumber === candidate.leetcodeNumber,
-    );
-    if (byNumber) return byNumber;
+    const match = list.find((p) => p.leetcodeNumber === candidate.leetcodeNumber);
+    if (match) return match;
   }
-
-  const normalizedUrl =
-    typeof candidate.url === 'string' ? normalizeLeetCodeUrl(candidate.url) : '';
-  if (normalizedUrl) {
-    const byUrl = list.find(
-      (p) => p.url && normalizeLeetCodeUrl(p.url) === normalizedUrl,
-    );
-    if (byUrl) return byUrl;
+  const url = typeof candidate.url === 'string' ? normalizeLeetCodeUrl(candidate.url) : '';
+  if (url) {
+    const match = list.find((p) => p.url && normalizeLeetCodeUrl(p.url) === url);
+    if (match) return match;
   }
-
-  const normalizedTitle =
-    typeof candidate.title === 'string'
-      ? candidate.title.trim().toLowerCase()
-      : '';
-  if (normalizedTitle) {
-    const byTitle = list.find(
-      (p) => p.title.trim().toLowerCase() === normalizedTitle,
-    );
-    if (byTitle) return byTitle;
+  const title = typeof candidate.title === 'string' ? candidate.title.trim().toLowerCase() : '';
+  if (title) {
+    return list.find((p) => p.title.trim().toLowerCase() === title);
   }
-
   return undefined;
 }
 
@@ -100,23 +66,9 @@ const PROPOSED_PROBLEM_SCHEMA: Record<string, unknown> = {
     leetcodeNumber: { type: ['integer', 'null'] },
     title: { type: 'string' },
     url: { type: 'string' },
-    difficulty: {
-      type: ['string', 'null'],
-      enum: ['Easy', 'Medium', 'Hard', null],
-    },
+    difficulty: { type: ['string', 'null'], enum: ['Easy', 'Medium', 'Hard', null] },
     topics: { type: 'array', items: { type: 'string' } },
     companies: { type: 'array', items: { type: 'string' } },
-  },
-};
-
-const PROPOSED_STUDY_PLAN_ITEM_SCHEMA: Record<string, unknown> = {
-  type: 'object',
-  required: ['title'],
-  properties: {
-    title: { type: 'string' },
-    url: { type: ['string', 'null'] },
-    category: { type: ['string', 'null'] },
-    notes: { type: ['string', 'null'] },
   },
 };
 
@@ -130,7 +82,19 @@ export const STUDY_PLAN_JSON_SCHEMA: Record<string, unknown> = {
     researchSummary: { type: 'string' },
     dueDate: { type: ['string', 'null'] },
     problems: { type: 'array', items: PROPOSED_PROBLEM_SCHEMA },
-    otherItems: { type: 'array', items: PROPOSED_STUDY_PLAN_ITEM_SCHEMA },
+    otherItems: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['title'],
+        properties: {
+          title: { type: 'string' },
+          url: { type: ['string', 'null'] },
+          category: { type: ['string', 'null'] },
+          notes: { type: ['string', 'null'] },
+        },
+      },
+    },
   },
 };
 
@@ -158,131 +122,109 @@ export const FREEFORM_ACTIONS_JSON_SCHEMA: Record<string, unknown> = {
         },
       },
     },
-    createStudyPlan: {
-      anyOf: [STUDY_PLAN_JSON_SCHEMA, { type: 'null' }],
-    },
+    createStudyPlan: { anyOf: [STUDY_PLAN_JSON_SCHEMA, { type: 'null' }] },
   },
 };
 
-function mergeStringList(...lists: ReadonlyArray<readonly string[]>): string[] {
-  const result: string[] = [];
+function mergeStrings(...lists: ReadonlyArray<readonly string[]>): string[] {
+  const out: string[] = [];
   const seen = new Set<string>();
   for (const list of lists) {
-    for (const item of list) {
-      const trimmed = typeof item === 'string' ? item.trim() : '';
-      if (!trimmed) continue;
-      const key = trimmed.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        result.push(trimmed);
+    for (const raw of list) {
+      const t = typeof raw === 'string' ? raw.trim() : '';
+      if (!t) continue;
+      const k = t.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(t);
       }
     }
   }
-  return result;
+  return out;
 }
 
-function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
-}
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
 
-function pushUnique(target: string[], id: string): void {
-  if (!target.includes(id)) target.push(id);
-}
+const pushUnique = (arr: string[], id: string) => {
+  if (!arr.includes(id)) arr.push(id);
+};
 
-interface ReconcileTracking {
+interface Tracking {
   createdProblemIds: string[];
   reusedProblemIds: string[];
   solvedBeforeProblemIds: string[];
 }
 
-function reconcileProblemInMap(
+function reconcileProblem(
   problems: ProblemsMap,
   item: ProposedProblem,
-  tracking: ReconcileTracking,
+  tracking: Tracking,
   now: string,
   onlyUnsolved: boolean,
 ): { id: string | null; changed: boolean; skippedSolved: boolean } {
   const title = typeof item?.title === 'string' ? item.title.trim() : '';
   const url = typeof item?.url === 'string' ? item.url.trim() : '';
-  if (!title || !url) {
-    return { id: null, changed: false, skippedSolved: false };
-  }
+  if (!title || !url) return { id: null, changed: false, skippedSolved: false };
 
-  const validLcNumber = isValidLeetCodeNumber(item.leetcodeNumber)
-    ? item.leetcodeNumber
-    : undefined;
-  const validDifficulty = isValidDifficulty(item.difficulty)
-    ? item.difficulty
-    : undefined;
-  const itemTopics = Array.isArray(item.topics) ? item.topics : [];
-  const itemCompanies = Array.isArray(item.companies) ? item.companies : [];
+  const lcNum = isValidLeetCodeNumber(item.leetcodeNumber) ? item.leetcodeNumber : undefined;
+  const diff = isValidDifficulty(item.difficulty) ? item.difficulty : undefined;
+  const topics = Array.isArray(item.topics) ? item.topics : [];
+  const companies = Array.isArray(item.companies) ? item.companies : [];
 
-  const candidateId = deterministicUuid(
-    canonicalProblemKey({ leetcodeNumber: validLcNumber, title, url }),
-  );
+  const candidateId = deterministicUuid(canonicalProblemKey({ leetcodeNumber: lcNum, title, url }));
   const existing =
-    findExistingProblem(problems, {
-      leetcodeNumber: validLcNumber,
-      title,
-      url,
-    }) ?? problems[candidateId];
+    findExistingProblem(problems, { leetcodeNumber: lcNum, title, url }) ?? problems[candidateId];
 
   if (existing) {
     if (onlyUnsolved && existing.solved) {
       return { id: null, changed: false, skippedSolved: true };
     }
-
     let changed = false;
-    const updated: Problem = { ...existing };
-    const mergedCompanies = mergeStringList(existing.companies, itemCompanies);
-    const mergedTopics = mergeStringList(existing.topics, itemTopics);
+    const next: Problem = { ...existing };
+    const mergedCompanies = mergeStrings(existing.companies, companies);
+    const mergedTopics = mergeStrings(existing.topics, topics);
 
-    if (!arraysEqual(existing.companies, mergedCompanies)) {
-      updated.companies = mergedCompanies;
+    if (!sameList(existing.companies, mergedCompanies)) {
+      next.companies = mergedCompanies;
       changed = true;
     }
-    if (!arraysEqual(existing.topics, mergedTopics)) {
-      updated.topics = mergedTopics;
+    if (!sameList(existing.topics, mergedTopics)) {
+      next.topics = mergedTopics;
       changed = true;
     }
-    if (existing.leetcodeNumber === undefined && validLcNumber !== undefined) {
-      updated.leetcodeNumber = validLcNumber;
+    if (existing.leetcodeNumber === undefined && lcNum !== undefined) {
+      next.leetcodeNumber = lcNum;
       changed = true;
     }
-    if (existing.difficulty === undefined && validDifficulty !== undefined) {
-      updated.difficulty = validDifficulty;
+    if (existing.difficulty === undefined && diff !== undefined) {
+      next.difficulty = diff;
       changed = true;
     }
-
     if (changed) {
-      updated.updatedAt = now;
-      problems[existing.id] = updated;
+      next.updatedAt = now;
+      problems[existing.id] = next;
     }
-
     if (!tracking.createdProblemIds.includes(existing.id)) {
       pushUnique(tracking.reusedProblemIds, existing.id);
     }
-    if (existing.solved) {
-      pushUnique(tracking.solvedBeforeProblemIds, existing.id);
-    }
+    if (existing.solved) pushUnique(tracking.solvedBeforeProblemIds, existing.id);
     return { id: existing.id, changed, skippedSolved: false };
   }
 
-  const created: Problem = {
+  problems[candidateId] = {
     id: candidateId,
     title,
     url,
-    topics: mergeStringList(itemTopics),
-    companies: mergeStringList(itemCompanies),
+    topics: mergeStrings(topics),
+    companies: mergeStrings(companies),
     solved: false,
     revise: false,
     notes: '',
     updatedAt: now,
-    ...(validLcNumber !== undefined ? { leetcodeNumber: validLcNumber } : {}),
-    ...(validDifficulty !== undefined ? { difficulty: validDifficulty } : {}),
+    ...(lcNum !== undefined ? { leetcodeNumber: lcNum } : {}),
+    ...(diff !== undefined ? { difficulty: diff } : {}),
   };
-
-  problems[candidateId] = created;
   pushUnique(tracking.createdProblemIds, candidateId);
   return { id: candidateId, changed: true, skippedSolved: false };
 }
@@ -298,84 +240,43 @@ export async function applyStudyPlanProposal(
     throw new StoreError(400, 'Study plan proposal must be an object');
   }
   const title = typeof proposal.title === 'string' ? proposal.title.trim() : '';
-  if (!title) {
-    throw new StoreError(400, 'Study plan proposal title is required');
-  }
+  if (!title) throw new StoreError(400, 'Study plan proposal title is required');
   if (!Array.isArray(proposal.problems)) {
     throw new StoreError(400, 'Study plan proposal problems must be an array');
   }
 
-  const targetCompany =
-    typeof proposal.targetCompany === 'string'
-      ? proposal.targetCompany.trim()
-      : '';
   const now = new Date().toISOString();
-
-  const {
-    createdProblemIds,
-    reusedProblemIds,
-    solvedBeforeProblemIds,
-    resolvedProblemIds,
-    skippedSolvedCount,
-  } = await store.applyProblemsBatch((problems) => {
-    const tracking: ReconcileTracking = {
+  const batch = await store.applyProblemsBatch((problems) => {
+    const tracking: Tracking = {
       createdProblemIds: [],
       reusedProblemIds: [],
       solvedBeforeProblemIds: [],
     };
-    const resolved: string[] = [];
-    let anyChanged = false;
-    let skipped = 0;
+    const resolvedProblemIds: string[] = [];
+    let changed = false;
+    let skippedSolvedCount = 0;
 
     for (const item of proposal.problems) {
-      const outcome = reconcileProblemInMap(
-        problems,
-        item,
-        tracking,
-        now,
-        onlyUnsolved,
-      );
-      if (outcome.changed) anyChanged = true;
-      if (outcome.skippedSolved) skipped += 1;
-      if (outcome.id) pushUnique(resolved, outcome.id);
+      const res = reconcileProblem(problems, item, tracking, now, onlyUnsolved);
+      if (res.changed) changed = true;
+      if (res.skippedSolved) skippedSolvedCount += 1;
+      if (res.id) pushUnique(resolvedProblemIds, res.id);
     }
-
-    return {
-      changed: anyChanged,
-      result: {
-        ...tracking,
-        resolvedProblemIds: resolved,
-        skippedSolvedCount: skipped,
-      },
-    };
+    return { changed, result: { ...tracking, resolvedProblemIds, skippedSolvedCount } };
   });
 
-  const rawOtherItems = Array.isArray(proposal.otherItems)
-    ? proposal.otherItems
-    : [];
-  const otherItems: StudyPlanItemInput[] = rawOtherItems
-    .filter(
-      (item) => typeof item?.title === 'string' && item.title.trim().length > 0,
-    )
-    .map((item, idx) => {
-      const itemTitle = item.title.trim();
-      return {
-        id: deterministicUuid(
-          `plan-item:${title.toLowerCase()}:${itemTitle.toLowerCase()}:${idx}`,
-        ),
-        title: itemTitle,
-        done: false,
-        ...(typeof item.category === 'string' && item.category.trim()
-          ? { category: item.category.trim() }
-          : {}),
-        ...(typeof item.url === 'string' && item.url.trim()
-          ? { url: item.url.trim() }
-          : {}),
-        ...(typeof item.notes === 'string' && item.notes.trim()
-          ? { notes: item.notes.trim() }
-          : {}),
-      };
-    });
+  const otherItems: StudyPlanItemInput[] = (
+    Array.isArray(proposal.otherItems) ? proposal.otherItems : []
+  )
+    .filter((i) => typeof i?.title === 'string' && i.title.trim())
+    .map((item, idx) => ({
+      id: deterministicUuid(`plan-item:${title.toLowerCase()}:${item.title.trim().toLowerCase()}:${idx}`),
+      title: item.title.trim(),
+      done: false,
+      ...(typeof item.category === 'string' && item.category.trim() ? { category: item.category.trim() } : {}),
+      ...(typeof item.url === 'string' && item.url.trim() ? { url: item.url.trim() } : {}),
+      ...(typeof item.notes === 'string' && item.notes.trim() ? { notes: item.notes.trim() } : {}),
+    }));
 
   const dueDate =
     (typeof proposal.dueDate === 'string' && proposal.dueDate.trim()) ||
@@ -384,35 +285,29 @@ export async function applyStudyPlanProposal(
 
   const studyPlan = await store.createStudyPlan({
     title,
-    targetCompany,
+    targetCompany: typeof proposal.targetCompany === 'string' ? proposal.targetCompany.trim() : '',
     why: typeof proposal.why === 'string' ? proposal.why.trim() : '',
     researchSummary: proposal.researchSummary,
     searchQueries,
     dueDate,
-    problemIds: resolvedProblemIds,
+    problemIds: batch.resolvedProblemIds,
     otherItems,
   });
 
   const skippedNote =
-    skippedSolvedCount > 0
-      ? `, filtered out ${skippedSolvedCount} already solved`
-      : '';
-  const summary = `Created study plan "${studyPlan.title}" with ${resolvedProblemIds.length} problems (${createdProblemIds.length} new, ${reusedProblemIds.length} reused, ${solvedBeforeProblemIds.length} already solved before${skippedNote})${otherItems.length > 0 ? ` and ${otherItems.length} non-LeetCode prep items` : ''}.`;
+    batch.skippedSolvedCount > 0 ? `, filtered out ${batch.skippedSolvedCount} already solved` : '';
+  const summary = `Created study plan "${studyPlan.title}" with ${batch.resolvedProblemIds.length} problems (${batch.createdProblemIds.length} new, ${batch.reusedProblemIds.length} reused, ${batch.solvedBeforeProblemIds.length} already solved before${skippedNote})${otherItems.length ? ` and ${otherItems.length} non-LeetCode prep items` : ''}.`;
 
   return {
     summary,
-    createdProblemIds,
-    reusedProblemIds,
-    solvedBeforeProblemIds,
+    createdProblemIds: batch.createdProblemIds,
+    reusedProblemIds: batch.reusedProblemIds,
+    solvedBeforeProblemIds: batch.solvedBeforeProblemIds,
     updatedProblemIds: [],
     studyPlanId: studyPlan.id,
     studyPlanTitle: studyPlan.title,
-    ...(studyPlan.researchSummary
-      ? { researchSummary: studyPlan.researchSummary }
-      : {}),
-    ...(studyPlan.searchQueries
-      ? { searchQueries: studyPlan.searchQueries }
-      : {}),
+    ...(studyPlan.researchSummary ? { researchSummary: studyPlan.researchSummary } : {}),
+    ...(studyPlan.searchQueries ? { searchQueries: studyPlan.searchQueries } : {}),
   };
 }
 
@@ -426,99 +321,71 @@ export async function applyFreeformActionsProposal(
   }
 
   const now = new Date().toISOString();
-
-  const {
-    createdProblemIds,
-    reusedProblemIds,
-    solvedBeforeProblemIds,
-    updatedProblemIds,
-  } = await store.applyProblemsBatch((problems) => {
-    const tracking: ReconcileTracking = {
+  const batch = await store.applyProblemsBatch((problems) => {
+    const tracking: Tracking = {
       createdProblemIds: [],
       reusedProblemIds: [],
       solvedBeforeProblemIds: [],
     };
-    const updatedIds: string[] = [];
-    let anyChanged = false;
+    const updatedProblemIds: string[] = [];
+    let changed = false;
 
-    if (Array.isArray(proposal.addProblems)) {
-      for (const item of proposal.addProblems) {
-        const outcome = reconcileProblemInMap(
-          problems,
-          item,
-          tracking,
-          now,
-          false,
-        );
-        if (outcome.changed) anyChanged = true;
+    for (const item of Array.isArray(proposal.addProblems) ? proposal.addProblems : []) {
+      if (reconcileProblem(problems, item, tracking, now, false).changed) changed = true;
+    }
+
+    for (const upd of Array.isArray(proposal.updateProblems) ? proposal.updateProblems : []) {
+      if (!upd || typeof upd !== 'object') continue;
+      const existing = findExistingProblem(problems, {
+        leetcodeNumber: isValidLeetCodeNumber(upd.leetcodeNumber) ? upd.leetcodeNumber : undefined,
+        title: upd.title,
+        url: upd.url,
+      });
+      if (!existing) continue;
+
+      let rowChanged = false;
+      const next: Problem = { ...existing };
+
+      if (Array.isArray(upd.addTopics) && upd.addTopics.length) {
+        const merged = mergeStrings(existing.topics, upd.addTopics);
+        if (!sameList(existing.topics, merged)) {
+          next.topics = merged;
+          rowChanged = true;
+        }
+      }
+      if (Array.isArray(upd.addCompanies) && upd.addCompanies.length) {
+        const merged = mergeStrings(existing.companies, upd.addCompanies);
+        if (!sameList(existing.companies, merged)) {
+          next.companies = merged;
+          rowChanged = true;
+        }
+      }
+      if (typeof upd.solved === 'boolean' && upd.solved !== existing.solved) {
+        next.solved = upd.solved;
+        rowChanged = true;
+      }
+      if (typeof upd.revise === 'boolean' && upd.revise !== existing.revise) {
+        next.revise = upd.revise;
+        rowChanged = true;
+      }
+      if (isValidDifficulty(upd.difficulty) && upd.difficulty !== existing.difficulty) {
+        next.difficulty = upd.difficulty;
+        rowChanged = true;
+      }
+      if (typeof upd.appendNotes === 'string' && upd.appendNotes.trim()) {
+        const add = upd.appendNotes.trim();
+        next.notes = existing.notes.trim() ? `${existing.notes.trimEnd()}\n${add}` : add;
+        rowChanged = true;
+      }
+      if (rowChanged) {
+        next.updatedAt = now;
+        problems[existing.id] = next;
+        pushUnique(updatedProblemIds, existing.id);
+        changed = true;
       }
     }
 
-    if (Array.isArray(proposal.updateProblems)) {
-      for (const upd of proposal.updateProblems) {
-        if (!upd || typeof upd !== 'object') continue;
-        const existing = findExistingProblem(problems, {
-          leetcodeNumber: isValidLeetCodeNumber(upd.leetcodeNumber)
-            ? upd.leetcodeNumber
-            : undefined,
-          title: upd.title,
-          url: upd.url,
-        });
-        if (!existing) continue;
-
-        let changed = false;
-        const next: Problem = { ...existing };
-
-        if (Array.isArray(upd.addTopics) && upd.addTopics.length > 0) {
-          const merged = mergeStringList(existing.topics, upd.addTopics);
-          if (!arraysEqual(existing.topics, merged)) {
-            next.topics = merged;
-            changed = true;
-          }
-        }
-        if (Array.isArray(upd.addCompanies) && upd.addCompanies.length > 0) {
-          const merged = mergeStringList(existing.companies, upd.addCompanies);
-          if (!arraysEqual(existing.companies, merged)) {
-            next.companies = merged;
-            changed = true;
-          }
-        }
-        if (typeof upd.solved === 'boolean' && upd.solved !== existing.solved) {
-          next.solved = upd.solved;
-          changed = true;
-        }
-        if (typeof upd.revise === 'boolean' && upd.revise !== existing.revise) {
-          next.revise = upd.revise;
-          changed = true;
-        }
-        if (
-          isValidDifficulty(upd.difficulty) &&
-          upd.difficulty !== existing.difficulty
-        ) {
-          next.difficulty = upd.difficulty;
-          changed = true;
-        }
-        if (typeof upd.appendNotes === 'string' && upd.appendNotes.trim()) {
-          const addition = upd.appendNotes.trim();
-          next.notes = existing.notes.trim()
-            ? `${existing.notes.trimEnd()}\n${addition}`
-            : addition;
-          changed = true;
-        }
-
-        if (changed) {
-          next.updatedAt = now;
-          problems[existing.id] = next;
-          pushUnique(updatedIds, existing.id);
-          anyChanged = true;
-        }
-      }
-    }
-
-    return {
-      changed: anyChanged,
-      result: { ...tracking, updatedProblemIds: updatedIds },
-    };
+    return { changed, result: { ...tracking, updatedProblemIds } };
   });
 
   let studyPlanId: string | undefined;
@@ -526,58 +393,40 @@ export async function applyFreeformActionsProposal(
   let planResearchSummary: string | undefined;
 
   if (proposal.createStudyPlan && typeof proposal.createStudyPlan === 'object') {
-    const planResult = await applyStudyPlanProposal(
-      store,
-      proposal.createStudyPlan,
-      undefined,
-      searchQueries,
-    );
-    for (const id of planResult.createdProblemIds) {
-      pushUnique(createdProblemIds, id);
+    const planRes = await applyStudyPlanProposal(store, proposal.createStudyPlan, undefined, searchQueries);
+    for (const id of planRes.createdProblemIds) pushUnique(batch.createdProblemIds, id);
+    for (const id of planRes.reusedProblemIds) {
+      if (!batch.createdProblemIds.includes(id)) pushUnique(batch.reusedProblemIds, id);
     }
-    for (const id of planResult.reusedProblemIds) {
-      if (!createdProblemIds.includes(id)) pushUnique(reusedProblemIds, id);
-    }
-    for (const id of planResult.solvedBeforeProblemIds) {
-      pushUnique(solvedBeforeProblemIds, id);
-    }
-    studyPlanId = planResult.studyPlanId;
-    studyPlanTitle = planResult.studyPlanTitle;
-    planResearchSummary = planResult.researchSummary;
+    for (const id of planRes.solvedBeforeProblemIds) pushUnique(batch.solvedBeforeProblemIds, id);
+    studyPlanId = planRes.studyPlanId;
+    studyPlanTitle = planRes.studyPlanTitle;
+    planResearchSummary = planRes.researchSummary;
   }
 
-  const baseSummary =
-    typeof proposal.summary === 'string' ? proposal.summary.trim() : '';
   const researchSummary =
-    (typeof proposal.researchSummary === 'string' &&
-      proposal.researchSummary.trim()) ||
+    (typeof proposal.researchSummary === 'string' && proposal.researchSummary.trim()) ||
     planResearchSummary ||
     undefined;
-  const cleanedQueries = Array.isArray(searchQueries)
-    ? mergeStringList(searchQueries)
-    : [];
+  const cleanedQueries = Array.isArray(searchQueries) ? mergeStrings(searchQueries) : [];
 
-  const stats: string[] = [];
-  if (createdProblemIds.length) stats.push(`${createdProblemIds.length} new`);
-  if (reusedProblemIds.length) stats.push(`${reusedProblemIds.length} reused`);
-  if (updatedProblemIds.length) stats.push(`${updatedProblemIds.length} updated`);
-  if (studyPlanTitle) stats.push(`created plan "${studyPlanTitle}"`);
+  const stats = [
+    batch.createdProblemIds.length && `${batch.createdProblemIds.length} new`,
+    batch.reusedProblemIds.length && `${batch.reusedProblemIds.length} reused`,
+    batch.updatedProblemIds.length && `${batch.updatedProblemIds.length} updated`,
+    studyPlanTitle && `created plan "${studyPlanTitle}"`,
+  ].filter(Boolean);
 
   const summary =
-    baseSummary ||
-    (stats.length > 0
-      ? `Applied changes (${stats.join(', ')}).`
-      : 'Completed with no data changes.');
+    (typeof proposal.summary === 'string' && proposal.summary.trim()) ||
+    (stats.length ? `Applied changes (${stats.join(', ')}).` : 'Completed with no data changes.');
 
   return {
     summary,
-    createdProblemIds,
-    reusedProblemIds,
-    solvedBeforeProblemIds,
-    updatedProblemIds,
+    ...batch,
     ...(studyPlanId ? { studyPlanId } : {}),
     ...(studyPlanTitle ? { studyPlanTitle } : {}),
     ...(researchSummary ? { researchSummary } : {}),
-    ...(cleanedQueries.length > 0 ? { searchQueries: cleanedQueries } : {}),
+    ...(cleanedQueries.length ? { searchQueries: cleanedQueries } : {}),
   };
 }

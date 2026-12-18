@@ -19,7 +19,6 @@ const UUID_REGEX =
 
 export class StoreError extends Error {
   readonly statusCode: number;
-
   constructor(statusCode: number, message: string) {
     super(message);
     this.name = 'StoreError';
@@ -33,16 +32,14 @@ export function assertUuid(id: string, label = 'ID'): void {
   }
 }
 
-export function isValidDifficulty(value: unknown): value is Difficulty {
-  return value === 'Easy' || value === 'Medium' || value === 'Hard';
-}
+export const isValidDifficulty = (v: unknown): v is Difficulty =>
+  v === 'Easy' || v === 'Medium' || v === 'Hard';
 
-export function isValidLeetCodeNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0;
-}
+export const isValidLeetCodeNumber = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v > 0;
 
 export function normalizeStringArray(values?: unknown): string[] {
-  if (values === undefined || values === null) return [];
+  if (values == null) return [];
   if (!Array.isArray(values)) {
     throw new StoreError(400, 'Expected an array of strings');
   }
@@ -50,71 +47,55 @@ export function normalizeStringArray(values?: unknown): string[] {
   const out: string[] = [];
   for (const v of values) {
     if (typeof v !== 'string') continue;
-    const trimmed = v.trim();
-    if (!trimmed) continue;
-    if (!seen.has(trimmed)) {
-      seen.add(trimmed);
-      out.push(trimmed);
+    const t = v.trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      out.push(t);
     }
   }
   return out;
 }
 
 function normalizeDueDate(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
+  if (value == null) return null;
   if (typeof value !== 'string') {
     throw new StoreError(400, 'dueDate must be a string or null');
   }
-  const trimmed = value.trim();
-  return trimmed || null;
+  return value.trim() || null;
 }
 
-function normalizeOptionalString(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed || undefined;
-}
+const optStr = (v: unknown): string | undefined =>
+  typeof v === 'string' && v.trim() ? v.trim() : undefined;
 
 function normalizeStudyPlanItems(items?: unknown): StudyPlanItem[] {
-  if (items === undefined || items === null) return [];
+  if (items == null) return [];
   if (!Array.isArray(items)) {
     throw new StoreError(400, 'otherItems must be an array');
   }
-  return items.map((rawItem) => {
-    const item = rawItem as StudyPlanItemInput;
-    const title = typeof item?.title === 'string' ? item.title.trim() : '';
+  return items.map((raw) => {
+    const item = raw as StudyPlanItemInput;
+    const title = optStr(item?.title);
     if (!title) {
-      throw new StoreError(
-        400,
-        'Each study plan item must have a non-empty title',
-      );
+      throw new StoreError(400, 'Each study plan item must have a non-empty title');
     }
-    const id = item.id ? item.id : crypto.randomUUID();
-    if (item.id) {
-      assertUuid(item.id, 'study plan item ID');
-    }
-    const normalized: StudyPlanItem = {
-      id,
+    if (item.id) assertUuid(item.id, 'study plan item ID');
+    const url = optStr(item.url);
+    const category = optStr(item.category);
+    const notes = optStr(item.notes);
+    return {
+      id: item.id ?? crypto.randomUUID(),
       title,
       done: Boolean(item.done),
+      ...(url ? { url } : {}),
+      ...(category ? { category } : {}),
+      ...(notes ? { notes } : {}),
     };
-    const url = normalizeOptionalString(item.url);
-    const category = normalizeOptionalString(item.category);
-    const notes = normalizeOptionalString(item.notes);
-    if (url) normalized.url = url;
-    if (category) normalized.category = category;
-    if (notes) normalized.notes = notes;
-    return normalized;
   });
 }
 
-function normalizeProblemRecord(
-  fallbackId: string,
-  raw: Partial<Problem>,
-): Problem {
-  const normalized: Problem = {
-    id:
-      typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : fallbackId,
+function normalizeProblemRecord(fallbackId: string, raw: Partial<Problem>): Problem {
+  return {
+    id: optStr(raw.id) ?? fallbackId,
     title: typeof raw.title === 'string' ? raw.title : '',
     url: typeof raw.url === 'string' ? raw.url : '',
     topics: Array.isArray(raw.topics)
@@ -127,59 +108,44 @@ function normalizeProblemRecord(
     revise: Boolean(raw.revise),
     notes: typeof raw.notes === 'string' ? raw.notes : '',
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+    ...(isValidLeetCodeNumber(raw.leetcodeNumber)
+      ? { leetcodeNumber: raw.leetcodeNumber }
+      : {}),
+    ...(isValidDifficulty(raw.difficulty) ? { difficulty: raw.difficulty } : {}),
   };
-  if (isValidLeetCodeNumber(raw.leetcodeNumber)) {
-    normalized.leetcodeNumber = raw.leetcodeNumber;
-  }
-  if (isValidDifficulty(raw.difficulty)) {
-    normalized.difficulty = raw.difficulty;
-  }
-  return normalized;
 }
 
-function normalizeStudyPlanRecord(
-  raw: Partial<StudyPlan>,
-  fallbackId: string,
-): StudyPlan {
-  const researchSummary = normalizeOptionalString(raw.researchSummary);
+function normalizeStudyPlanRecord(raw: Partial<StudyPlan>, fallbackId: string): StudyPlan {
+  const researchSummary = optStr(raw.researchSummary);
   const searchQueries = Array.isArray(raw.searchQueries)
     ? normalizeStringArray(raw.searchQueries)
     : [];
-
   return {
-    id:
-      typeof raw.id === 'string' && UUID_REGEX.test(raw.id)
-        ? raw.id
-        : fallbackId,
+    id: typeof raw.id === 'string' && UUID_REGEX.test(raw.id) ? raw.id : fallbackId,
     title: typeof raw.title === 'string' ? raw.title : '',
-    targetCompany:
-      typeof raw.targetCompany === 'string' ? raw.targetCompany : '',
+    targetCompany: typeof raw.targetCompany === 'string' ? raw.targetCompany : '',
     why: typeof raw.why === 'string' ? raw.why : '',
     ...(researchSummary ? { researchSummary } : {}),
-    ...(searchQueries.length > 0 ? { searchQueries } : {}),
-    dueDate:
-      typeof raw.dueDate === 'string' && raw.dueDate.trim()
-        ? raw.dueDate.trim()
-        : null,
+    ...(searchQueries.length ? { searchQueries } : {}),
+    dueDate: optStr(raw.dueDate) ?? null,
     problemIds: Array.isArray(raw.problemIds)
       ? raw.problemIds.filter((v): v is string => typeof v === 'string')
       : [],
     otherItems: Array.isArray(raw.otherItems)
       ? raw.otherItems.map((item) => {
-          const itemId =
-            typeof item?.id === 'string' && UUID_REGEX.test(item.id)
-              ? item.id
-              : crypto.randomUUID();
-          const url = normalizeOptionalString(item?.url);
-          const category = normalizeOptionalString(item?.category);
-          const notes = normalizeOptionalString(item?.notes);
+          const url = optStr(item?.url);
+          const category = optStr(item?.category);
+          const notes = optStr(item?.notes);
           return {
-            id: itemId,
+            id:
+              typeof item?.id === 'string' && UUID_REGEX.test(item.id)
+                ? item.id
+                : crypto.randomUUID(),
             title: typeof item?.title === 'string' ? item.title : '',
+            done: Boolean(item?.done),
             ...(url ? { url } : {}),
             ...(category ? { category } : {}),
             ...(notes ? { notes } : {}),
-            done: Boolean(item?.done),
           };
         })
       : [],
@@ -219,10 +185,7 @@ export class LocalStore {
 
   private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
     const prev = this.writeQueue;
-    const result = (async () => {
-      await prev;
-      return task();
-    })();
+    const result = prev.then(task);
     this.writeQueue = result.then(
       () => undefined,
       () => undefined,
@@ -232,22 +195,16 @@ export class LocalStore {
 
   private async readProblemsFile(): Promise<ProblemsMap> {
     await this.ensureInitialized();
-    const raw = await fs.readFile(this.problemsFile, 'utf-8');
-    const parsed = JSON.parse(raw) as Record<string, Partial<Problem>>;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return {};
+    const parsed = JSON.parse(await fs.readFile(this.problemsFile, 'utf-8')) as Record<
+      string,
+      Partial<Problem>
+    >;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: ProblemsMap = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === 'object') out[k] = normalizeProblemRecord(k, v);
     }
-    const normalized: ProblemsMap = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (!value || typeof value !== 'object') continue;
-      normalized[key] = normalizeProblemRecord(key, value);
-    }
-    return normalized;
-  }
-
-  private async writeProblemsFile(problems: ProblemsMap): Promise<void> {
-    await this.ensureInitialized();
-    await writeJsonAtomic(this.problemsFile, problems);
+    return out;
   }
 
   private studyPlanPath(id: string): string {
@@ -257,13 +214,9 @@ export class LocalStore {
 
   private validateProblemIds(ids: unknown): string[] {
     const normalized = normalizeStringArray(ids);
-    for (const pid of normalized) {
-      assertUuid(pid, 'problem ID in problemIds');
-    }
+    for (const pid of normalized) assertUuid(pid, 'problem ID in problemIds');
     return normalized;
   }
-
-  // --- Problems ---
 
   async getProblems(): Promise<ProblemsMap> {
     return this.readProblemsFile();
@@ -275,40 +228,22 @@ export class LocalStore {
     return this.enqueueWrite(async () => {
       const problems = await this.readProblemsFile();
       const { changed, result } = mutator(problems);
-      if (changed) {
-        await this.writeProblemsFile(problems);
-      }
+      if (changed) await writeJsonAtomic(this.problemsFile, problems);
       return result;
     });
   }
 
   async createProblem(input: CreateProblemInput): Promise<Problem> {
-    const title = typeof input.title === 'string' ? input.title.trim() : '';
-    const url = typeof input.url === 'string' ? input.url.trim() : '';
-
-    if (!title) {
-      throw new StoreError(400, 'Problem title is required');
-    }
-    if (!url) {
-      throw new StoreError(400, 'Problem url is required');
-    }
-    if (input.id !== undefined) {
-      assertUuid(input.id, 'problem ID');
-    }
-    if (
-      input.leetcodeNumber !== undefined &&
-      !isValidLeetCodeNumber(input.leetcodeNumber)
-    ) {
+    const title = optStr(input.title);
+    const url = optStr(input.url);
+    if (!title) throw new StoreError(400, 'Problem title is required');
+    if (!url) throw new StoreError(400, 'Problem url is required');
+    if (input.id !== undefined) assertUuid(input.id, 'problem ID');
+    if (input.leetcodeNumber !== undefined && !isValidLeetCodeNumber(input.leetcodeNumber)) {
       throw new StoreError(400, 'leetcodeNumber must be a positive integer');
     }
-    if (
-      input.difficulty !== undefined &&
-      !isValidDifficulty(input.difficulty)
-    ) {
-      throw new StoreError(
-        400,
-        'difficulty must be "Easy", "Medium", or "Hard"',
-      );
+    if (input.difficulty !== undefined && !isValidDifficulty(input.difficulty)) {
+      throw new StoreError(400, 'difficulty must be "Easy", "Medium", or "Hard"');
     }
     if (input.notes !== undefined && typeof input.notes !== 'string') {
       throw new StoreError(400, 'notes must be a string');
@@ -320,9 +255,7 @@ export class LocalStore {
     return this.enqueueWrite(async () => {
       const problems = await this.readProblemsFile();
       const id = input.id ?? crypto.randomUUID();
-      if (problems[id]) {
-        throw new StoreError(409, `Problem already exists: ${id}`);
-      }
+      if (problems[id]) throw new StoreError(409, `Problem already exists: ${id}`);
 
       const problem: Problem = {
         id,
@@ -334,43 +267,32 @@ export class LocalStore {
         revise: Boolean(input.revise),
         notes: input.notes ?? '',
         updatedAt: new Date().toISOString(),
-        ...(input.leetcodeNumber !== undefined
-          ? { leetcodeNumber: input.leetcodeNumber }
-          : {}),
-        ...(input.difficulty !== undefined
-          ? { difficulty: input.difficulty }
-          : {}),
+        ...(input.leetcodeNumber !== undefined ? { leetcodeNumber: input.leetcodeNumber } : {}),
+        ...(input.difficulty !== undefined ? { difficulty: input.difficulty } : {}),
       };
-
       problems[id] = problem;
-      await this.writeProblemsFile(problems);
+      await writeJsonAtomic(this.problemsFile, problems);
       return problem;
     });
   }
 
   async updateProblem(id: string, patch: UpdateProblemInput): Promise<Problem> {
     assertUuid(id, 'problem ID');
-
     return this.enqueueWrite(async () => {
       const problems = await this.readProblemsFile();
       const existing = problems[id];
-      if (!existing) {
-        throw new StoreError(404, `Problem not found: ${id}`);
-      }
+      if (!existing) throw new StoreError(404, `Problem not found: ${id}`);
 
       const updated: Problem = { ...existing };
-
       if (patch.title !== undefined) {
-        if (typeof patch.title !== 'string' || !patch.title.trim()) {
-          throw new StoreError(400, 'Problem title cannot be empty');
-        }
-        updated.title = patch.title.trim();
+        const title = optStr(patch.title);
+        if (!title) throw new StoreError(400, 'Problem title cannot be empty');
+        updated.title = title;
       }
       if (patch.url !== undefined) {
-        if (typeof patch.url !== 'string' || !patch.url.trim()) {
-          throw new StoreError(400, 'Problem url cannot be empty');
-        }
-        updated.url = patch.url.trim();
+        const url = optStr(patch.url);
+        if (!url) throw new StoreError(400, 'Problem url cannot be empty');
+        updated.url = url;
       }
       if (patch.leetcodeNumber === null) {
         delete updated.leetcodeNumber;
@@ -384,114 +306,79 @@ export class LocalStore {
         delete updated.difficulty;
       } else if (patch.difficulty !== undefined) {
         if (!isValidDifficulty(patch.difficulty)) {
-          throw new StoreError(
-            400,
-            'difficulty must be "Easy", "Medium", or "Hard"',
-          );
+          throw new StoreError(400, 'difficulty must be "Easy", "Medium", or "Hard"');
         }
         updated.difficulty = patch.difficulty;
       }
-      if (patch.topics !== undefined) {
-        updated.topics = normalizeStringArray(patch.topics);
-      }
-      if (patch.companies !== undefined) {
-        updated.companies = normalizeStringArray(patch.companies);
-      }
-      if (patch.solved !== undefined) {
-        updated.solved = Boolean(patch.solved);
-      }
-      if (patch.revise !== undefined) {
-        updated.revise = Boolean(patch.revise);
-      }
+      if (patch.topics !== undefined) updated.topics = normalizeStringArray(patch.topics);
+      if (patch.companies !== undefined) updated.companies = normalizeStringArray(patch.companies);
+      if (patch.solved !== undefined) updated.solved = Boolean(patch.solved);
+      if (patch.revise !== undefined) updated.revise = Boolean(patch.revise);
       if (patch.notes !== undefined) {
-        if (typeof patch.notes !== 'string') {
-          throw new StoreError(400, 'notes must be a string');
-        }
+        if (typeof patch.notes !== 'string') throw new StoreError(400, 'notes must be a string');
         updated.notes = patch.notes;
       }
 
       updated.updatedAt = new Date().toISOString();
       problems[id] = updated;
-      await this.writeProblemsFile(problems);
+      await writeJsonAtomic(this.problemsFile, problems);
       return updated;
     });
   }
 
   async deleteProblem(id: string): Promise<void> {
     assertUuid(id, 'problem ID');
-
     return this.enqueueWrite(async () => {
       const problems = await this.readProblemsFile();
-      if (!problems[id]) {
-        throw new StoreError(404, `Problem not found: ${id}`);
-      }
+      if (!problems[id]) throw new StoreError(404, `Problem not found: ${id}`);
       delete problems[id];
-      await this.writeProblemsFile(problems);
+      await writeJsonAtomic(this.problemsFile, problems);
 
-      // Cascade-remove dangling references from study plans
       const entries = await fs.readdir(this.studyPlansDir);
       for (const file of entries.filter((name) => name.endsWith('.json'))) {
         const filePath = path.join(this.studyPlansDir, file);
         try {
-          const raw = await fs.readFile(filePath, 'utf-8');
-          const parsed = JSON.parse(raw) as Partial<StudyPlan>;
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            continue;
-          }
-          const plan = normalizeStudyPlanRecord(
-            parsed,
-            file.slice(0, -'.json'.length),
-          );
+          const parsed = JSON.parse(await fs.readFile(filePath, 'utf-8')) as Partial<StudyPlan>;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+          const plan = normalizeStudyPlanRecord(parsed, file.slice(0, -5));
           if (plan.problemIds.includes(id)) {
             plan.problemIds = plan.problemIds.filter((pid) => pid !== id);
             plan.updatedAt = new Date().toISOString();
             await writeJsonAtomic(filePath, plan);
           }
         } catch {
-          // ignore malformed plan files during cascade cleanup
+          // ignore malformed plan files
         }
       }
     });
   }
 
-  // --- Study Plans ---
-
   async listStudyPlans(): Promise<StudyPlan[]> {
     await this.ensureInitialized();
-    const entries = await fs.readdir(this.studyPlansDir);
-    const jsonFiles = entries.filter((name) => name.endsWith('.json'));
-
+    const files = (await fs.readdir(this.studyPlansDir)).filter((n) => n.endsWith('.json'));
     const loaded = await Promise.all(
-      jsonFiles.map(async (file): Promise<StudyPlan | null> => {
+      files.map(async (file): Promise<StudyPlan | null> => {
         try {
-          const raw = await fs.readFile(
-            path.join(this.studyPlansDir, file),
-            'utf-8',
-          );
-          const parsed = JSON.parse(raw) as Partial<StudyPlan>;
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            return null;
-          }
-          return normalizeStudyPlanRecord(
-            parsed,
-            file.slice(0, -'.json'.length),
-          );
+          const parsed = JSON.parse(
+            await fs.readFile(path.join(this.studyPlansDir, file), 'utf-8'),
+          ) as Partial<StudyPlan>;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+          return normalizeStudyPlanRecord(parsed, file.slice(0, -5));
         } catch {
           return null;
         }
       }),
     );
-
     return loaded
-      .filter((plan): plan is StudyPlan => plan !== null)
+      .filter((p): p is StudyPlan => p !== null)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   async getStudyPlan(id: string): Promise<StudyPlan> {
-    const filePath = this.studyPlanPath(id);
     try {
-      const raw = await fs.readFile(filePath, 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<StudyPlan>;
+      const parsed = JSON.parse(
+        await fs.readFile(this.studyPlanPath(id), 'utf-8'),
+      ) as Partial<StudyPlan>;
       return normalizeStudyPlanRecord(parsed, id);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -502,25 +389,20 @@ export class LocalStore {
   }
 
   async createStudyPlan(input: CreateStudyPlanInput): Promise<StudyPlan> {
-    const title = typeof input.title === 'string' ? input.title.trim() : '';
-    if (!title) {
-      throw new StoreError(400, 'Study plan title is required');
-    }
-
-    const problemIds = this.validateProblemIds(input.problemIds);
-    const researchSummary = normalizeOptionalString(input.researchSummary);
+    const title = optStr(input.title);
+    if (!title) throw new StoreError(400, 'Study plan title is required');
+    const researchSummary = optStr(input.researchSummary);
     const searchQueries = normalizeStringArray(input.searchQueries);
 
     const plan: StudyPlan = {
       id: crypto.randomUUID(),
       title,
-      targetCompany:
-        typeof input.targetCompany === 'string' ? input.targetCompany.trim() : '',
+      targetCompany: optStr(input.targetCompany) ?? '',
       why: typeof input.why === 'string' ? input.why : '',
       ...(researchSummary ? { researchSummary } : {}),
-      ...(searchQueries.length > 0 ? { searchQueries } : {}),
+      ...(searchQueries.length ? { searchQueries } : {}),
       dueDate: normalizeDueDate(input.dueDate),
-      problemIds,
+      problemIds: this.validateProblemIds(input.problemIds),
       otherItems: normalizeStudyPlanItems(input.otherItems),
       updatedAt: new Date().toISOString(),
     };
@@ -532,21 +414,14 @@ export class LocalStore {
     });
   }
 
-  async updateStudyPlan(
-    id: string,
-    patch: UpdateStudyPlanInput,
-  ): Promise<StudyPlan> {
+  async updateStudyPlan(id: string, patch: UpdateStudyPlanInput): Promise<StudyPlan> {
     assertUuid(id, 'study plan ID');
-
     return this.enqueueWrite(async () => {
-      const existing = await this.getStudyPlan(id);
-      const updated: StudyPlan = { ...existing };
-
+      const updated: StudyPlan = { ...(await this.getStudyPlan(id)) };
       if (patch.title !== undefined) {
-        if (typeof patch.title !== 'string' || !patch.title.trim()) {
-          throw new StoreError(400, 'Study plan title cannot be empty');
-        }
-        updated.title = patch.title.trim();
+        const title = optStr(patch.title);
+        if (!title) throw new StoreError(400, 'Study plan title cannot be empty');
+        updated.title = title;
       }
       if (patch.targetCompany !== undefined) {
         if (typeof patch.targetCompany !== 'string') {
@@ -555,17 +430,11 @@ export class LocalStore {
         updated.targetCompany = patch.targetCompany.trim();
       }
       if (patch.why !== undefined) {
-        if (typeof patch.why !== 'string') {
-          throw new StoreError(400, 'why must be a string');
-        }
+        if (typeof patch.why !== 'string') throw new StoreError(400, 'why must be a string');
         updated.why = patch.why;
       }
-      if (patch.dueDate !== undefined) {
-        updated.dueDate = normalizeDueDate(patch.dueDate);
-      }
-      if (patch.problemIds !== undefined) {
-        updated.problemIds = this.validateProblemIds(patch.problemIds);
-      }
+      if (patch.dueDate !== undefined) updated.dueDate = normalizeDueDate(patch.dueDate);
+      if (patch.problemIds !== undefined) updated.problemIds = this.validateProblemIds(patch.problemIds);
       if (patch.addProblemId !== undefined) {
         assertUuid(patch.addProblemId, 'addProblemId');
         if (!updated.problemIds.includes(patch.addProblemId)) {
@@ -574,9 +443,7 @@ export class LocalStore {
       }
       if (patch.removeProblemId !== undefined) {
         assertUuid(patch.removeProblemId, 'removeProblemId');
-        updated.problemIds = updated.problemIds.filter(
-          (pid) => pid !== patch.removeProblemId,
-        );
+        updated.problemIds = updated.problemIds.filter((pid) => pid !== patch.removeProblemId);
       }
       if (patch.otherItems !== undefined) {
         updated.otherItems = normalizeStudyPlanItems(patch.otherItems);

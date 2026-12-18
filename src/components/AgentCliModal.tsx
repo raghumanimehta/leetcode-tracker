@@ -10,12 +10,15 @@ import { api } from '../api';
 import { ResearchSummary } from './ResearchSummary';
 
 const CUSTOM_INSTRUCTIONS_KEY = 'lc-tracker.custom-instructions';
-
 const QUICK_PROMPTS = [
   'Add the top 10 most-asked Graph & Tree LeetCode problems I have not tracked yet.',
   'Fill in missing topics and difficulties for my existing problems.',
   'Add concise pattern & complexity notes for my problems marked Revise.',
 ];
+const ANSI_REGEX = new RegExp(
+  `${String.fromCharCode(27)}(?:\\[[0-9;]*[a-zA-Z]|\\][^\\x07]*\\x07)`,
+  'g',
+);
 
 interface AgentCliModalProps {
   initialMode: CliTaskMode;
@@ -25,15 +28,6 @@ interface AgentCliModalProps {
   onClose: () => void;
   onSuccess: () => Promise<void>;
   onPlanCreated?: (planId: string, summary: string) => void;
-}
-
-const ANSI_REGEX = new RegExp(
-  `${String.fromCharCode(27)}(?:\\[[0-9;]*[a-zA-Z]|\\][^\\x07]*\\x07)`,
-  'g',
-);
-
-function stripAnsi(text: string): string {
-  return text.replace(ANSI_REGEX, '');
 }
 
 function readSavedInstructions(): string {
@@ -60,24 +54,15 @@ export function AgentCliModal({
   const [jobDescription, setJobDescription] = useState('');
   const [onlyUnsolved, setOnlyUnsolved] = useState(false);
   const [freeformPrompt, setFreeformPrompt] = useState('');
-
-  const [customInstructions, setCustomInstructions] = useState<string>(
-    readSavedInstructions,
-  );
-  const [showCustomInstructions, setShowCustomInstructions] = useState<boolean>(
-    () => customInstructions.trim().length > 0,
-  );
+  const [customInstructions, setCustomInstructions] = useState(readSavedInstructions);
+  const [showCustom, setShowCustom] = useState(() => customInstructions.trim().length > 0);
 
   const [running, setRunning] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [progressMessage, setProgressMessage] = useState('');
   const [outcome, setOutcome] = useState<ApplyProposalResult | null>(null);
   const [errorLogs, setErrorLogs] = useState('');
-  const [statusMessage, setStatusMessage] = useState<{
-    kind: 'error' | 'info';
-    text: string;
-  } | null>(null);
-
+  const [statusMessage, setStatusMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const activeStatus = cliStatuses.find((s) => s.id === selectedCli);
@@ -94,30 +79,15 @@ export function AgentCliModal({
 
   useEffect(() => {
     if (!running) return;
-    const interval = window.setInterval(() => {
-      setElapsedSec((prev) => prev + 1);
-    }, 1000);
-    return () => window.clearInterval(interval);
+    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
   }, [running]);
 
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
-  function handleCancelRun() {
+  function closeModal() {
     abortRef.current?.abort();
     abortRef.current = null;
-    setRunning(false);
-    setStatusMessage({ kind: 'info', text: 'Generation cancelled.' });
-  }
-
-  function handleModalClose() {
-    if (running) {
-      abortRef.current?.abort();
-      abortRef.current = null;
-    }
     onClose();
   }
 
@@ -158,92 +128,72 @@ export function AgentCliModal({
     let doneSeen = false;
     let exitCode: number | null = null;
     let streamError: string | null = null;
-    const appliedRef: { current: ApplyProposalResult | null } = {
-      current: null,
-    };
-    const liveSearchQueries: string[] = [];
-    let collectedLogs = '';
+    const appliedRef: { current: ApplyProposalResult | null } = { current: null };
+    const liveQueries: string[] = [];
+    let logs = '';
 
     try {
       await api.runCli(
         selectedCli,
         payload,
-        (event) => {
-          if (event.type === 'progress') {
-            setProgressMessage(event.message);
-            if (
-              event.searchQuery &&
-              !liveSearchQueries.includes(event.searchQuery)
-            ) {
-              liveSearchQueries.push(event.searchQuery);
+        (ev) => {
+          if (ev.type === 'progress') {
+            setProgressMessage(ev.message);
+            if (ev.searchQuery && !liveQueries.includes(ev.searchQuery)) {
+              liveQueries.push(ev.searchQuery);
             }
-          } else if (event.type === 'stdout') {
-            if (selectedCli !== 'antigravity') {
-              collectedLogs += stripAnsi(event.chunk);
-            }
-          } else if (event.type === 'stderr') {
-            collectedLogs += stripAnsi(event.chunk);
-          } else if (event.type === 'applied') {
-            const { type: _ignored, ...result } = event;
-            appliedRef.current = {
-              ...result,
-              searchQueries: result.searchQueries ?? liveSearchQueries,
-            };
-          } else if (event.type === 'error') {
-            streamError = event.message;
-          } else if (event.type === 'done') {
+          } else if (ev.type === 'stderr' || (ev.type === 'stdout' && selectedCli !== 'antigravity')) {
+            logs += ev.chunk.replace(ANSI_REGEX, '');
+          } else if (ev.type === 'applied') {
+            const { type: _, ...res } = ev;
+            appliedRef.current = { ...res, searchQueries: res.searchQueries ?? liveQueries };
+          } else if (ev.type === 'error') {
+            streamError = ev.message;
+          } else if (ev.type === 'done') {
             doneSeen = true;
-            exitCode = event.exitCode;
+            exitCode = ev.exitCode;
           }
         },
         controller.signal,
       );
 
-      if (streamError) {
-        setErrorLogs(collectedLogs.trim());
-        setStatusMessage({ kind: 'error', text: streamError });
-      } else if (!doneSeen) {
-        setErrorLogs(collectedLogs.trim());
+      if (streamError || !doneSeen || exitCode !== 0) {
+        setErrorLogs(logs.trim());
         setStatusMessage({
           kind: 'error',
-          text: 'Connection to the CLI stream was interrupted before completion.',
+          text:
+            streamError ??
+            (!doneSeen
+              ? 'Connection to the CLI stream was interrupted before completion.'
+              : `CLI exited with code ${exitCode ?? 'unknown'}.`),
         });
-      } else if (exitCode === 0) {
-        await onSuccess();
-        const result = appliedRef.current;
-        if (result?.studyPlanId && onPlanCreated) {
-          onPlanCreated(result.studyPlanId, result.summary);
-          onClose();
-          return;
-        }
-        setOutcome(
-          result ?? {
-            summary:
-              'Completed! Problems and study plans were reloaded from disk.',
-            createdProblemIds: [],
-            reusedProblemIds: [],
-            solvedBeforeProblemIds: [],
-            updatedProblemIds: [],
-            researchSummary: collectedLogs.trim() || undefined,
-            searchQueries: liveSearchQueries,
-          },
-        );
-      } else {
-        setErrorLogs(collectedLogs.trim());
-        setStatusMessage({
-          kind: 'error',
-          text: `CLI exited with code ${exitCode ?? 'unknown'}.`,
-        });
+        return;
       }
+
+      await onSuccess();
+      const result = appliedRef.current;
+      if (result?.studyPlanId && onPlanCreated) {
+        onPlanCreated(result.studyPlanId, result.summary);
+        onClose();
+        return;
+      }
+      setOutcome(
+        result ?? {
+          summary: 'Completed! Problems and study plans were reloaded from disk.',
+          createdProblemIds: [],
+          reusedProblemIds: [],
+          solvedBeforeProblemIds: [],
+          updatedProblemIds: [],
+          researchSummary: logs.trim() || undefined,
+          searchQueries: liveQueries,
+        },
+      );
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        setStatusMessage({ kind: 'info', text: 'Generation cancelled.' });
-      } else {
-        setStatusMessage({
-          kind: 'error',
-          text: err instanceof Error ? err.message : 'Failed to run CLI',
-        });
-      }
+      setStatusMessage(
+        err instanceof DOMException && err.name === 'AbortError'
+          ? { kind: 'info', text: 'Generation cancelled.' }
+          : { kind: 'error', text: err instanceof Error ? err.message : 'Failed to run CLI' },
+      );
     } finally {
       abortRef.current = null;
       setRunning(false);
@@ -254,18 +204,11 @@ export function AgentCliModal({
     !running &&
     !cliUnavailable &&
     (mode === 'study-plan'
-      ? Boolean(
-          targetCompany.trim() || roleTitle.trim() || jobDescription.trim(),
-        )
+      ? Boolean(targetCompany.trim() || roleTitle.trim() || jobDescription.trim())
       : Boolean(freeformPrompt.trim()));
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={() => {
-        if (!running) handleModalClose();
-      }}
-    >
+    <div className="modal-backdrop" onClick={() => !running && closeModal()}>
       <div
         className="modal modal-md"
         onClick={(e) => e.stopPropagation()}
@@ -287,20 +230,11 @@ export function AgentCliModal({
                     : 'Run Freeform Prompt'}
             </h2>
             {!running && !outcome && (
-              <span
-                className={`badge ${cliUnavailable ? 'badge-hard' : ''}`}
-                title="Change CLI provider from the top header"
-              >
-                {providerLabel}
-              </span>
+              <span className={`badge ${cliUnavailable ? 'badge-hard' : ''}`}>{providerLabel}</span>
             )}
           </div>
           {!running && (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={handleModalClose}
-            >
+            <button type="button" className="btn btn-ghost" onClick={closeModal}>
               ✕
             </button>
           )}
@@ -326,7 +260,12 @@ export function AgentCliModal({
               <button
                 type="button"
                 className="btn btn-danger"
-                onClick={handleCancelRun}
+                onClick={() => {
+                  abortRef.current?.abort();
+                  abortRef.current = null;
+                  setRunning(false);
+                  setStatusMessage({ kind: 'info', text: 'Generation cancelled.' });
+                }}
               >
                 Cancel
               </button>
@@ -343,17 +282,10 @@ export function AgentCliModal({
               outcome.updatedProblemIds.length > 0) && (
               <div className="summary-pills">
                 {outcome.createdProblemIds.length > 0 && (
-                  <span className="badge badge-easy">
-                    +{outcome.createdProblemIds.length} new{' '}
-                    {outcome.createdProblemIds.length === 1
-                      ? 'problem'
-                      : 'problems'}
-                  </span>
+                  <span className="badge badge-easy">+{outcome.createdProblemIds.length} new</span>
                 )}
                 {outcome.reusedProblemIds.length > 0 && (
-                  <span className="badge badge-revise">
-                    {outcome.reusedProblemIds.length} reused
-                  </span>
+                  <span className="badge badge-revise">{outcome.reusedProblemIds.length} reused</span>
                 )}
                 {outcome.solvedBeforeProblemIds.length > 0 && (
                   <span className="badge badge-solved">
@@ -361,9 +293,7 @@ export function AgentCliModal({
                   </span>
                 )}
                 {outcome.updatedProblemIds.length > 0 && (
-                  <span className="badge">
-                    {outcome.updatedProblemIds.length} updated
-                  </span>
+                  <span className="badge">{outcome.updatedProblemIds.length} updated</span>
                 )}
               </div>
             )}
@@ -388,11 +318,7 @@ export function AgentCliModal({
               >
                 Run Another
               </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleModalClose}
-              >
+              <button type="button" className="btn btn-primary" onClick={closeModal}>
                 Done
               </button>
             </div>
@@ -402,16 +328,13 @@ export function AgentCliModal({
             {cliUnavailable && activeStatus && (
               <div className="banner error-banner" role="alert">
                 <span>
-                  {activeStatus.label} (<code>{activeStatus.binary}</code>) was
-                  not found on PATH.
+                  {activeStatus.label} (<code>{activeStatus.binary}</code>) was not found on PATH.
                 </span>
                 <select
                   aria-label="Switch CLI provider"
                   className="select"
                   value={selectedCli}
-                  onChange={(e) =>
-                    onSelectCli(e.target.value as CliProviderId)
-                  }
+                  onChange={(e) => onSelectCli(e.target.value as CliProviderId)}
                 >
                   {cliStatuses.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -473,8 +396,7 @@ export function AgentCliModal({
 
                   <div className="field">
                     <label htmlFor="cli-jd">
-                      Job description or focus areas{' '}
-                      <span className="muted">(optional)</span>
+                      Job description or focus areas <span className="muted">(optional)</span>
                     </label>
                     <textarea
                       id="cli-jd"
@@ -497,13 +419,8 @@ export function AgentCliModal({
                       />
                       <span>Only problems I haven&apos;t solved yet</span>
                     </label>
-
                     <div className="inline-date-field">
-                      <label
-                        htmlFor="cli-due"
-                        className="muted"
-                        style={{ fontSize: 12 }}
-                      >
+                      <label htmlFor="cli-due" className="muted" style={{ fontSize: 12 }}>
                         Due
                       </label>
                       <input
@@ -519,9 +436,7 @@ export function AgentCliModal({
               ) : (
                 <>
                   <div className="field">
-                    <label htmlFor="cli-freeform">
-                      What should the agent do?
-                    </label>
+                    <label htmlFor="cli-freeform">What should the agent do?</label>
                     <textarea
                       id="cli-freeform"
                       className="textarea"
@@ -552,9 +467,9 @@ export function AgentCliModal({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm custom-instructions-toggle"
-                    onClick={() => setShowCustomInstructions((v) => !v)}
+                    onClick={() => setShowCustom((v) => !v)}
                   >
-                    {showCustomInstructions ? '▾' : '▸'} Custom instructions
+                    {showCustom ? '▾' : '▸'} Custom instructions
                     {customInstructions.trim() && (
                       <span className="badge badge-revise">Active</span>
                     )}
@@ -569,8 +484,7 @@ export function AgentCliModal({
                     </button>
                   )}
                 </div>
-
-                {showCustomInstructions && (
+                {showCustom && (
                   <div className="field" style={{ marginTop: 8 }}>
                     <textarea
                       id="cli-custom-instructions"
@@ -587,9 +501,7 @@ export function AgentCliModal({
               {statusMessage && (
                 <div
                   className={`banner banner-tight ${
-                    statusMessage.kind === 'error'
-                      ? 'error-banner'
-                      : 'info-banner'
+                    statusMessage.kind === 'error' ? 'error-banner' : 'info-banner'
                   }`}
                 >
                   <span>{statusMessage.text}</span>
@@ -598,29 +510,17 @@ export function AgentCliModal({
 
               {statusMessage?.kind === 'error' && errorLogs && (
                 <details className="debug-details">
-                  <summary className="debug-summary">
-                    Show error details
-                  </summary>
+                  <summary className="debug-summary">Show error details</summary>
                   <pre className="cli-console">{errorLogs}</pre>
                 </details>
               )}
 
               <div className="form-actions">
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={handleModalClose}
-                >
+                <button type="button" className="btn" onClick={closeModal}>
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={!canSubmit}
-                >
-                  {mode === 'study-plan'
-                    ? '✦ Generate Study Plan'
-                    : '✦ Run Agent'}
+                <button type="submit" className="btn btn-primary" disabled={!canSubmit}>
+                  {mode === 'study-plan' ? '✦ Generate Study Plan' : '✦ Run Agent'}
                 </button>
               </div>
             </form>

@@ -202,18 +202,8 @@ export interface ApplyProposalResult {
 }
 
 export type CliStreamEvent =
-  | {
-      type: 'start';
-      provider: CliProviderId;
-      command: string;
-      displayCommand: string;
-    }
-  | {
-      type: 'progress';
-      stage: 'researching' | 'searching' | 'applying';
-      message: string;
-      searchQuery?: string;
-    }
+  | { type: 'start'; provider: CliProviderId; command: string }
+  | { type: 'progress'; message: string; searchQuery?: string }
   | { type: 'stdout'; chunk: string }
   | { type: 'stderr'; chunk: string }
   | ({ type: 'applied' } & ApplyProposalResult)
