@@ -23,7 +23,7 @@ const SELECTED_CLI_KEY = 'lc-tracker.selected-cli';
 function readSavedCli(): CliProviderId | null {
   try {
     const saved = window.localStorage.getItem(SELECTED_CLI_KEY);
-    if (saved === 'antigravity' || saved === 'codex' || saved === 'claude') {
+    if (saved === 'antigravity' || saved === 'codex') {
       return saved;
     }
   } catch {

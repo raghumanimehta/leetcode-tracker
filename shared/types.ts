@@ -90,7 +90,7 @@ export interface UpdateStudyPlanInput {
   otherItems?: StudyPlanItemInput[];
 }
 
-export type CliProviderId = 'antigravity' | 'codex' | 'claude';
+export type CliProviderId = 'antigravity' | 'codex';
 
 export interface CliProviderMeta {
   id: CliProviderId;
@@ -111,12 +111,6 @@ export const CLI_PROVIDERS: readonly CliProviderMeta[] = [
     label: 'Codex CLI',
     defaultBinary: 'codex',
     route: '/api/cli/codex',
-  },
-  {
-    id: 'claude',
-    label: 'Claude Code CLI',
-    defaultBinary: 'claude',
-    route: '/api/cli/claude',
   },
 ] as const;
 
@@ -147,9 +141,9 @@ export interface ProposedProblem {
   title: string;
   url: string;
   difficulty?: Difficulty | null;
-  topics?: string[];
-  companies?: string[];
-  notes?: string;
+  topics?: string[] | null;
+  companies?: string[] | null;
+  notes?: string | null;
 }
 
 export interface ProposedStudyPlanItem {
@@ -161,9 +155,9 @@ export interface ProposedStudyPlanItem {
 
 export interface ProposedStudyPlan {
   title: string;
-  targetCompany?: string;
+  targetCompany?: string | null;
   why: string;
-  researchSummary?: string;
+  researchSummary?: string | null;
   dueDate?: string | null;
   problems: ProposedProblem[];
   otherItems: ProposedStudyPlanItem[];
@@ -171,21 +165,21 @@ export interface ProposedStudyPlan {
 
 export interface ProposedProblemUpdate {
   leetcodeNumber?: number | null;
-  title?: string;
-  url?: string;
+  title?: string | null;
+  url?: string | null;
   difficulty?: Difficulty | null;
-  addTopics?: string[];
-  addCompanies?: string[];
-  solved?: boolean;
-  revise?: boolean;
-  appendNotes?: string;
+  addTopics?: string[] | null;
+  addCompanies?: string[] | null;
+  solved?: boolean | null;
+  revise?: boolean | null;
+  appendNotes?: string | null;
 }
 
 export interface ProposedFreeformActions {
   summary: string;
-  researchSummary?: string;
-  addProblems?: ProposedProblem[];
-  updateProblems?: ProposedProblemUpdate[];
+  researchSummary?: string | null;
+  addProblems?: ProposedProblem[] | null;
+  updateProblems?: ProposedProblemUpdate[] | null;
   createStudyPlan?: ProposedStudyPlan | null;
 }
 

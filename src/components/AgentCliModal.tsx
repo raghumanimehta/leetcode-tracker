@@ -143,7 +143,7 @@ export function AgentCliModal({
             if (ev.searchQuery && !liveQueries.includes(ev.searchQuery)) {
               liveQueries.push(ev.searchQuery);
             }
-          } else if (ev.type === 'stderr' || (ev.type === 'stdout' && selectedCli !== 'antigravity')) {
+          } else if (ev.type === 'stderr') {
             logs += ev.chunk.replace(ANSI_REGEX, '');
           } else if (ev.type === 'applied') {
             const { type: _, ...res } = ev;

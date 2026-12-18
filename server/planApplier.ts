@@ -41,7 +41,11 @@ export function canonicalProblemKey(
 
 export function findExistingProblem(
   problems: ProblemsMap,
-  candidate: Partial<Pick<ProposedProblem, 'leetcodeNumber' | 'url' | 'title'>>,
+  candidate: {
+    leetcodeNumber?: number | null;
+    url?: string | null;
+    title?: string | null;
+  },
 ): Problem | undefined {
   const list = Object.values(problems);
   if (isValidLeetCodeNumber(candidate.leetcodeNumber)) {
@@ -62,23 +66,33 @@ export function findExistingProblem(
 
 const PROPOSED_PROBLEM_SCHEMA: Record<string, unknown> = {
   type: 'object',
-  required: ['title', 'url'],
+  additionalProperties: false,
+  required: ['leetcodeNumber', 'title', 'url', 'difficulty', 'topics', 'companies'],
   properties: {
     leetcodeNumber: { type: ['integer', 'null'] },
     title: { type: 'string' },
     url: { type: 'string' },
     difficulty: { type: ['string', 'null'], enum: ['Easy', 'Medium', 'Hard', null] },
-    topics: { type: 'array', items: { type: 'string' } },
-    companies: { type: 'array', items: { type: 'string' } },
+    topics: { type: ['array', 'null'], items: { type: 'string' } },
+    companies: { type: ['array', 'null'], items: { type: 'string' } },
   },
 };
 
 export const STUDY_PLAN_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
-  required: ['title', 'why', 'researchSummary', 'problems', 'otherItems'],
+  additionalProperties: false,
+  required: [
+    'title',
+    'targetCompany',
+    'why',
+    'researchSummary',
+    'dueDate',
+    'problems',
+    'otherItems',
+  ],
   properties: {
     title: { type: 'string' },
-    targetCompany: { type: 'string' },
+    targetCompany: { type: ['string', 'null'] },
     why: { type: 'string' },
     researchSummary: { type: 'string' },
     dueDate: { type: ['string', 'null'] },
@@ -87,7 +101,8 @@ export const STUDY_PLAN_JSON_SCHEMA: Record<string, unknown> = {
       type: 'array',
       items: {
         type: 'object',
-        required: ['title'],
+        additionalProperties: false,
+        required: ['title', 'url', 'category', 'notes'],
         properties: {
           title: { type: 'string' },
           url: { type: ['string', 'null'] },
@@ -101,25 +116,44 @@ export const STUDY_PLAN_JSON_SCHEMA: Record<string, unknown> = {
 
 export const FREEFORM_ACTIONS_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
-  required: ['summary', 'researchSummary'],
+  additionalProperties: false,
+  required: [
+    'summary',
+    'researchSummary',
+    'addProblems',
+    'updateProblems',
+    'createStudyPlan',
+  ],
   properties: {
     summary: { type: 'string' },
     researchSummary: { type: 'string' },
-    addProblems: { type: 'array', items: PROPOSED_PROBLEM_SCHEMA },
+    addProblems: { type: ['array', 'null'], items: PROPOSED_PROBLEM_SCHEMA },
     updateProblems: {
-      type: 'array',
+      type: ['array', 'null'],
       items: {
         type: 'object',
+        additionalProperties: false,
+        required: [
+          'leetcodeNumber',
+          'title',
+          'url',
+          'difficulty',
+          'addTopics',
+          'addCompanies',
+          'solved',
+          'revise',
+          'appendNotes',
+        ],
         properties: {
           leetcodeNumber: { type: ['integer', 'null'] },
-          title: { type: 'string' },
-          url: { type: 'string' },
-          difficulty: { type: 'string', enum: ['Easy', 'Medium', 'Hard'] },
-          addTopics: { type: 'array', items: { type: 'string' } },
-          addCompanies: { type: 'array', items: { type: 'string' } },
-          solved: { type: 'boolean' },
-          revise: { type: 'boolean' },
-          appendNotes: { type: 'string' },
+          title: { type: ['string', 'null'] },
+          url: { type: ['string', 'null'] },
+          difficulty: { type: ['string', 'null'], enum: ['Easy', 'Medium', 'Hard', null] },
+          addTopics: { type: ['array', 'null'], items: { type: 'string' } },
+          addCompanies: { type: ['array', 'null'], items: { type: 'string' } },
+          solved: { type: ['boolean', 'null'] },
+          revise: { type: ['boolean', 'null'] },
+          appendNotes: { type: ['string', 'null'] },
         },
       },
     },
@@ -295,7 +329,7 @@ export async function applyStudyPlanProposal(
     title,
     targetCompany: trimOrUndefined(proposal.targetCompany) ?? '',
     why: trimOrUndefined(proposal.why) ?? '',
-    researchSummary: proposal.researchSummary,
+    researchSummary: trimOrUndefined(proposal.researchSummary),
     searchQueries,
     dueDate,
     problemIds: batch.resolvedProblemIds,

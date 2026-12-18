@@ -97,7 +97,7 @@ function createApiMiddleware(
         return;
       }
 
-      // --- /api/cli/antigravity | /api/cli/codex | /api/cli/claude ---
+      // --- /api/cli/antigravity | /api/cli/codex ---
       const cliProvider = CLI_ROUTE_MAP[pathname];
       if (cliProvider) {
         if (method !== 'POST') {

@@ -142,6 +142,42 @@ describe('localApiPlugin HTTP & CLI routes', () => {
                 },
               })}\n`,
             );
+          } else if (bin === 'codex') {
+            child.stdout.write(
+              `${JSON.stringify({
+                type: 'item.completed',
+                item: {
+                  id: 'ws_1',
+                  type: 'web_search',
+                  action: { query: 'Meta coding interview questions' },
+                },
+              })}\n`,
+            );
+            child.stdout.write(
+              `${JSON.stringify({
+                type: 'item.completed',
+                item: {
+                  id: 'msg_1',
+                  type: 'agent_message',
+                  text: JSON.stringify({
+                    summary: 'Added LRU Cache for Meta prep',
+                    researchSummary: 'Checked recent Meta coding rounds.',
+                    addProblems: [
+                      {
+                        leetcodeNumber: 146,
+                        title: 'LRU Cache',
+                        url: 'https://leetcode.com/problems/lru-cache/',
+                        difficulty: 'Medium',
+                        topics: ['Design'],
+                        companies: ['Meta'],
+                      },
+                    ],
+                    updateProblems: null,
+                    createStudyPlan: null,
+                  }),
+                },
+              })}\n`,
+            );
           } else {
             child.stdout.write(`ran ${bin}\n`);
           }
@@ -213,13 +249,12 @@ describe('localApiPlugin HTTP & CLI routes', () => {
     ]);
   });
 
-  it('lists CLI status and routes antigravity (reconciling store), codex, and claude', async () => {
+  it('lists CLI status, routes antigravity and codex with reconciliation, and returns 404 for claude', async () => {
     const status = await dispatch(server, 'GET', '/api/cli/status');
     expect(status.status).toBe(200);
     expect((status.body as Array<{ id: string }>).map((s) => s.id)).toEqual([
       'antigravity',
       'codex',
-      'claude',
     ]);
 
     // Seed solved Two Sum before running antigravity
@@ -258,10 +293,25 @@ describe('localApiPlugin HTTP & CLI routes', () => {
       searchQueries: ['Google top coding questions'],
     });
 
-    // Codex & Claude route switching + validation
-    expect((await dispatch(server, 'POST', '/api/cli/codex', { mode: 'freeform', prompt: 'hi' })).status).toBe(200);
-    expect((await dispatch(server, 'POST', '/api/cli/claude', { mode: 'freeform', prompt: 'hi' })).status).toBe(200);
-    expect(spawned.map((s) => path.basename(s.command))).toEqual(['agy', 'codex', 'claude']);
+    // Codex end-to-end SSE + reconciliation
+    const codexRes = await dispatch(server, 'POST', '/api/cli/codex', {
+      mode: 'freeform',
+      prompt: 'Add LRU Cache',
+    });
+    expect(codexRes.status).toBe(200);
+    const codexEvents = parseSse(codexRes.rawBody);
+    expect(codexEvents.some((e) => e.type === 'progress' && e.searchQuery === 'Meta coding interview questions')).toBe(true);
+    expect(codexEvents.find((e) => e.type === 'applied')).toMatchObject({
+      type: 'applied',
+      createdProblemIds: [deterministicUuid('problem:lc:146')],
+      searchQueries: ['Meta coding interview questions'],
+    });
+    const probsAfterCodex = (await dispatch(server, 'GET', '/api/problems')).body as ProblemsMap;
+    expect(probsAfterCodex[deterministicUuid('problem:lc:146')].title).toBe('LRU Cache');
+
+    // Claude route removed -> 404
+    expect((await dispatch(server, 'POST', '/api/cli/claude', { mode: 'freeform', prompt: 'hi' })).status).toBe(404);
+    expect(spawned.map((s) => path.basename(s.command))).toEqual(['agy', 'codex']);
 
     expect((await dispatch(server, 'GET', '/api/cli/antigravity')).status).toBe(405);
     expect((await dispatch(server, 'POST', '/api/cli/antigravity', { mode: 'freeform', prompt: ' ' })).status).toBe(400);

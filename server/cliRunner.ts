@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -29,18 +30,23 @@ interface CliProviderConfig {
   label: string;
   binary: string;
   route: string;
-  buildArgs: (prompt: string, mode?: CliTaskMode) => string[];
+  buildArgs: (prompt: string, mode?: CliTaskMode, schemaFilePath?: string) => string[];
 }
 
 const ENV_BIN_KEYS: Record<CliProviderId, string> = {
   antigravity: 'AGY_CLI_BIN',
   codex: 'CODEX_CLI_BIN',
-  claude: 'CLAUDE_CLI_BIN',
 };
 
 export const CLI_ROUTE_MAP: Record<string, CliProviderId> = Object.fromEntries(
   CLI_PROVIDERS.map((p) => [p.route, p.id]),
 );
+
+function getSchemaForMode(mode: CliTaskMode = 'study-plan'): Record<string, unknown> {
+  return mode === 'freeform'
+    ? FREEFORM_ACTIONS_JSON_SCHEMA
+    : STUDY_PLAN_JSON_SCHEMA;
+}
 
 export function getCliProviderConfigs(): Record<CliProviderId, CliProviderConfig> {
   return {
@@ -56,11 +62,7 @@ export function getCliProviderConfigs(): Record<CliProviderId, CliProviderConfig
         '--output-format',
         'stream-json',
         '--json-schema',
-        JSON.stringify(
-          mode === 'freeform'
-            ? FREEFORM_ACTIONS_JSON_SCHEMA
-            : STUDY_PLAN_JSON_SCHEMA,
-        ),
+        JSON.stringify(getSchemaForMode(mode)),
         '--print-timeout',
         '5m',
       ],
@@ -70,24 +72,22 @@ export function getCliProviderConfigs(): Record<CliProviderId, CliProviderConfig
       label: 'Codex CLI',
       binary: process.env[ENV_BIN_KEYS.codex]?.trim() || 'codex',
       route: '/api/cli/codex',
-      buildArgs: (prompt) => [
+      buildArgs: (prompt, _mode = 'study-plan', schemaFilePath) => [
         'exec',
         '--sandbox',
-        'workspace-write',
+        'read-only',
         '--color',
         'never',
         '--ephemeral',
+        '--skip-git-repo-check',
         '-c',
         'approval_policy="never"',
+        '-c',
+        'web_search="live"',
+        '--json',
+        ...(schemaFilePath ? ['--output-schema', schemaFilePath] : []),
         prompt,
       ],
-    },
-    claude: {
-      id: 'claude',
-      label: 'Claude Code CLI',
-      binary: process.env[ENV_BIN_KEYS.claude]?.trim() || 'claude',
-      route: '/api/cli/claude',
-      buildArgs: (prompt) => ['-p', prompt, '--permission-mode', 'acceptEdits'],
     },
   };
 }
@@ -148,7 +148,6 @@ export function buildCliPrompt(
     throw new StoreError(400, 'mode must be "study-plan" or "freeform"');
   }
 
-  const isAgy = options?.provider === 'antigravity';
   const customInstructions =
     typeof input.customInstructions === 'string'
       ? input.customInstructions.trim()
@@ -184,63 +183,40 @@ export function buildCliPrompt(
     }
     if (jd) details.push(`- Job Description / Context:\n${jd}`);
 
-    if (isAgy) {
-      sections.push(
-        [
-          'You are a technical interview prep advisor creating a tailored LeetCode study plan.',
-          'Research and explore high-signal LeetCode problems for this target company and role (use search_web if helpful to verify current interview trends, problem numbers, and canonical LeetCode URLs). Do NOT limit your recommendations to already-tracked problems — prioritize discovering the highest-value problems for this interview.',
-          '',
-          'Do NOT edit files or run shell commands. Return only the structured JSON matching the provided schema — the application backend will deterministically reconcile problems, generate UUIDs, and save changes.',
-          '',
-          'Target interview details:',
-          ...details,
-          '',
-          'Guidelines:',
-          '- Include accurate LeetCode problem numbers, titles, canonical https://leetcode.com/problems/<slug>/ URLs, difficulties (Easy/Medium/Hard), topics, and actual known companies that ask each problem. Do NOT add default notes on LeetCode problems — leave problem notes empty for the user.',
-          '- Provide a clear, actionable `why` explaining the prep strategy and relevant non-LeetCode `otherItems` (e.g., system design, behavioral, language fundamentals).',
-          '- In `researchSummary`, concisely summarize what you researched and found about this company/role interview process and coding patterns, and explain how you arrived at this specific set of problems and prep items. Refer to problems as `LC #<number>` and title — never mention internal UUIDs.',
-        ].join('\n'),
-      );
-    } else {
-      sections.push(
-        [
-          'Read AGENT.md and data/problems.json in this repository.',
-          'I am preparing for the following role/interview:',
-          ...details,
-          '',
-          'Follow AGENT.md: reuse existing problem UUIDs without overwriting solved/notes, add new problems with empty notes and valid UUID v4 IDs, create data/study-plans/<plan-uuid>.json, and print a summary.',
-        ].join('\n'),
-      );
-    }
+    sections.push(
+      [
+        'You are a technical interview prep advisor creating a tailored LeetCode study plan.',
+        'Research and explore high-signal LeetCode problems for this target company and role (use web search if helpful to verify current interview trends, problem numbers, and canonical LeetCode URLs). Do NOT limit your recommendations to already-tracked problems — prioritize discovering the highest-value problems for this interview.',
+        '',
+        'Do NOT edit files or run shell commands. Return only the structured JSON matching the provided schema — the application backend will deterministically reconcile problems, generate UUIDs, and save changes.',
+        '',
+        'Target interview details:',
+        ...details,
+        '',
+        'Guidelines:',
+        '- Include accurate LeetCode problem numbers, titles, canonical https://leetcode.com/problems/<slug>/ URLs, difficulties (Easy/Medium/Hard), topics, and actual known companies that ask each problem. Do NOT add default notes on LeetCode problems — leave problem notes empty for the user.',
+        '- Provide a clear, actionable `why` explaining the prep strategy and relevant non-LeetCode `otherItems` (e.g., system design, behavioral, language fundamentals).',
+        '- In `researchSummary`, concisely summarize what you researched and found about this company/role interview process and coding patterns, and explain how you arrived at this specific set of problems and prep items. Refer to problems as `LC #<number>` and title — never mention internal UUIDs.',
+      ].join('\n'),
+    );
   } else {
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
     if (!prompt) {
       throw new StoreError(400, 'Prompt is required for freeform mode');
     }
 
-    if (isAgy) {
-      sections.push(
-        [
-          'You are a technical interview prep assistant helping manage a LeetCode tracker.',
-          'Research and explore high-signal LeetCode problems as needed (use search_web if helpful). Do NOT limit yourself to already-tracked problems when asked to discover or add problems.',
-          '',
-          'Do NOT edit files or run shell commands. Return only the structured JSON matching the provided schema — the backend will deterministically reconcile problems, generate UUIDs, and save changes.',
-          'In `researchSummary`, briefly explain what you researched and how you arrived at your chosen additions, updates, or study plan.',
-          '',
-          'User request:',
-          prompt,
-        ].join('\n'),
-      );
-    } else {
-      sections.push(
-        [
-          'Read AGENT.md in this repository and preserve all JSON schemas and UUID v4 invariants in data/problems.json and data/study-plans/.',
-          '',
-          'User request:',
-          prompt,
-        ].join('\n'),
-      );
-    }
+    sections.push(
+      [
+        'You are a technical interview prep assistant helping manage a LeetCode tracker.',
+        'Research and explore high-signal LeetCode problems as needed (use web search if helpful). Do NOT limit yourself to already-tracked problems when asked to discover or add problems.',
+        '',
+        'Do NOT edit files or run shell commands. Return only the structured JSON matching the provided schema — the backend will deterministically reconcile problems, generate UUIDs, and save changes.',
+        'In `researchSummary`, briefly explain what you researched and how you arrived at your chosen additions, updates, or study plan.',
+        '',
+        'User request:',
+        prompt,
+      ].join('\n'),
+    );
   }
 
   if (customInstructions) {
@@ -248,10 +224,8 @@ export function buildCliPrompt(
       `Additional custom instructions from the user (follow these carefully):\n${customInstructions}`,
     );
   }
-  if (isAgy) {
-    const ctx = formatExistingProblemsContext(options?.existingProblems);
-    if (ctx) sections.push(ctx);
-  }
+  const ctx = formatExistingProblemsContext(options?.existingProblems);
+  if (ctx) sections.push(ctx);
 
   return sections.join('\n\n');
 }
@@ -309,6 +283,69 @@ function formatDeniedActions(denied: unknown[]): string {
   return `Antigravity CLI denied action(s): ${names.join(', ')}`;
 }
 
+function formatSearchProgress(count: number): string {
+  return count > 0
+    ? `Researching interview patterns (${count} ${count === 1 ? 'search' : 'searches'})…`
+    : 'Researching interview patterns…';
+}
+
+function extractCodexSearchQueries(item: Record<string, unknown>): string[] {
+  const action =
+    item.action && typeof item.action === 'object'
+      ? (item.action as Record<string, unknown>)
+      : undefined;
+  const queries: string[] = [];
+  if (action && Array.isArray(action.queries)) {
+    for (const q of action.queries) {
+      if (typeof q === 'string' && q.trim()) queries.push(q.trim());
+    }
+  }
+  if (queries.length === 0 && action && typeof action.query === 'string' && action.query.trim()) {
+    queries.push(action.query.trim());
+  }
+  if (queries.length === 0 && typeof item.query === 'string' && item.query.trim()) {
+    queries.push(item.query.trim());
+  }
+  return queries;
+}
+
+function unwrapJsonErrorString(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{')) return trimmed;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object') {
+      const nestedErr = parsed.error;
+      if (nestedErr && typeof nestedErr === 'object') {
+        const msg = (nestedErr as Record<string, unknown>).message;
+        if (typeof msg === 'string' && msg.trim()) return msg.trim();
+      }
+      if (typeof nestedErr === 'string' && nestedErr.trim()) return nestedErr.trim();
+      if (typeof parsed.message === 'string' && parsed.message.trim()) {
+        return parsed.message.trim();
+      }
+    }
+  } catch {
+    // not JSON, keep original text
+  }
+  return trimmed;
+}
+
+function extractCodexErrorMessage(parsed: Record<string, unknown>): string {
+  let raw: string | undefined;
+  if (parsed.error && typeof parsed.error === 'object') {
+    const msg = (parsed.error as Record<string, unknown>).message;
+    if (typeof msg === 'string' && msg.trim()) raw = msg;
+  } else if (typeof parsed.error === 'string' && parsed.error.trim()) {
+    raw = parsed.error;
+  }
+  if (!raw && typeof parsed.message === 'string' && parsed.message.trim()) {
+    raw = parsed.message;
+  }
+  if (!raw) return 'Codex CLI returned an error.';
+  return unwrapJsonErrorString(raw);
+}
+
 export class CliRunner {
   private readonly workspaceDir: string;
   private readonly store?: LocalStore;
@@ -358,10 +395,9 @@ export class CliRunner {
       );
     }
 
-    const existingProblems =
-      provider === 'antigravity' && this.store
-        ? await this.store.getProblems().catch(() => undefined)
-        : undefined;
+    const existingProblems = this.store
+      ? await this.store.getProblems().catch(() => undefined)
+      : undefined;
 
     const prompt = buildCliPrompt(input, { provider, existingProblems });
     const config = getCliProviderConfigs()[provider];
@@ -380,17 +416,53 @@ export class CliRunner {
       );
     }
 
-    const env: NodeJS.ProcessEnv = { ...process.env };
-    if (provider === 'claude') delete env.CLAUDECODE;
+    let schemaFilePath: string | undefined;
+    const removeSchemaFile = async () => {
+      if (!schemaFilePath) return;
+      const toDelete = schemaFilePath;
+      schemaFilePath = undefined;
+      await fs.unlink(toDelete).catch(() => undefined);
+    };
 
+    if (provider === 'codex') {
+      schemaFilePath = path.join(
+        os.tmpdir(),
+        `lc-tracker-codex-schema-${crypto.randomUUID()}.json`,
+      );
+      await fs.writeFile(
+        schemaFilePath,
+        JSON.stringify(getSchemaForMode(input.mode)),
+        'utf-8',
+      );
+    }
+
+    if (this.activeChild !== null) {
+      await removeSchemaFile();
+      throw new StoreError(
+        409,
+        'Another CLI run is already in progress. Cancel it or wait for it to finish.',
+      );
+    }
+
+    const env: NodeJS.ProcessEnv = { ...process.env };
     const useDetached = process.platform !== 'win32';
-    const child = this.spawnFn(resolvedPath, config.buildArgs(prompt, input.mode), {
-      cwd: this.workspaceDir,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: false,
-      env,
-      detached: useDetached,
-    });
+    let child: ChildProcess;
+    try {
+      child = this.spawnFn(
+        resolvedPath,
+        config.buildArgs(prompt, input.mode, schemaFilePath),
+        {
+          cwd: this.workspaceDir,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          shell: false,
+          env,
+          detached: useDetached,
+        },
+      );
+    } catch (err) {
+      await removeSchemaFile();
+      throw err;
+    }
     this.activeChild = child;
 
     onEvent({ type: 'start', provider, command: config.binary });
@@ -403,6 +475,7 @@ export class CliRunner {
 
     let ndjsonBuffer = '';
     let structuredOutput: unknown = undefined;
+    let lastAgentMessage = '';
     let resultError: string | null = null;
     const seenSteps = new Set<string>();
     const searchQueries: string[] = [];
@@ -473,11 +546,10 @@ export class CliRunner {
           const query = typeof rawQuery === 'string' && rawQuery.trim() ? rawQuery.trim() : undefined;
           if (query && !searchQueries.includes(query)) searchQueries.push(query);
 
-          const message =
-            searchQueries.length > 0
-              ? `Researching interview patterns (${searchQueries.length} ${searchQueries.length === 1 ? 'search' : 'searches'})…`
-              : 'Researching interview patterns…';
-          const progressEvent: CliStreamEvent = { type: 'progress', message };
+          const progressEvent: CliStreamEvent = {
+            type: 'progress',
+            message: formatSearchProgress(searchQueries.length),
+          };
           if (query) progressEvent.searchQuery = query;
           onEvent(progressEvent);
         } else {
@@ -512,6 +584,70 @@ export class CliRunner {
       }
     };
 
+    const handleCodexLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line) return;
+
+      let parsed: Record<string, unknown>;
+      try {
+        const obj = JSON.parse(line);
+        if (!obj || typeof obj !== 'object') return;
+        parsed = obj as Record<string, unknown>;
+      } catch {
+        onEvent({ type: 'stderr', chunk: `${line}\n` });
+        return;
+      }
+
+      if (parsed.type === 'error' || parsed.type === 'turn.failed') {
+        const msg = extractCodexErrorMessage(parsed);
+        if (msg !== resultError) {
+          resultError = msg;
+          onEvent({ type: 'error', message: resultError });
+        }
+        return;
+      }
+
+      const item =
+        parsed.item && typeof parsed.item === 'object'
+          ? (parsed.item as Record<string, unknown>)
+          : undefined;
+      if (!item) return;
+
+      if (parsed.type === 'item.started' && item.type === 'web_search') {
+        onEvent({
+          type: 'progress',
+          message: formatSearchProgress(searchQueries.length),
+        });
+        return;
+      }
+
+      if (parsed.type === 'item.completed' && item.type === 'web_search') {
+        const queries = extractCodexSearchQueries(item);
+        let latestQuery: string | undefined;
+        for (const q of queries) {
+          if (!searchQueries.includes(q)) searchQueries.push(q);
+          latestQuery = q;
+        }
+        const progressEvent: CliStreamEvent = {
+          type: 'progress',
+          message: formatSearchProgress(searchQueries.length),
+        };
+        if (latestQuery) progressEvent.searchQuery = latestQuery;
+        onEvent(progressEvent);
+        return;
+      }
+
+      if (
+        parsed.type === 'item.completed' &&
+        item.type === 'agent_message' &&
+        typeof item.text === 'string'
+      ) {
+        lastAgentMessage = item.text;
+      }
+    };
+
+    const handleLine = provider === 'codex' ? handleCodexLine : handleAgyLine;
+
     const finished = new Promise<void>((resolve) => {
       if (this.timeoutMs > 0) {
         runTimeout = setTimeout(() => {
@@ -525,23 +661,20 @@ export class CliRunner {
           terminate('SIGTERM');
           scheduleForceKill();
           cleanup(false);
-          onEvent({ type: 'done', exitCode: null, signal: 'SIGTERM' });
-          resolve();
+          void removeSchemaFile().finally(() => {
+            onEvent({ type: 'done', exitCode: null, signal: 'SIGTERM' });
+            resolve();
+          });
         }, this.timeoutMs);
         runTimeout.unref?.();
       }
 
       child.stdout?.on('data', (chunk: Buffer | string) => {
         if (settled) return;
-        const text = chunk.toString();
-        if (provider !== 'antigravity') {
-          onEvent({ type: 'stdout', chunk: text });
-          return;
-        }
-        ndjsonBuffer += text;
+        ndjsonBuffer += chunk.toString();
         const lines = ndjsonBuffer.split(/\r?\n/);
         ndjsonBuffer = lines.pop() ?? '';
-        for (const line of lines) handleAgyLine(line);
+        for (const line of lines) handleLine(line);
       });
 
       child.stderr?.on('data', (chunk: Buffer | string) => {
@@ -552,74 +685,79 @@ export class CliRunner {
         childExited = true;
         if (settled) {
           cleanup(true);
+          void removeSchemaFile();
           return;
         }
         settled = true;
         cleanup(true);
-        onEvent({ type: 'error', message: err.message });
-        onEvent({ type: 'done', exitCode: null, signal: null });
-        resolve();
+        void removeSchemaFile().finally(() => {
+          onEvent({ type: 'error', message: err.message });
+          onEvent({ type: 'done', exitCode: null, signal: null });
+          resolve();
+        });
       });
 
       child.on('close', async (exitCode, signal) => {
         childExited = true;
         if (settled) {
           cleanup(true);
+          await removeSchemaFile();
           return;
         }
         settled = true;
 
         try {
-          if (provider === 'antigravity') {
-            if (ndjsonBuffer.trim()) {
-              handleAgyLine(ndjsonBuffer);
-              ndjsonBuffer = '';
+          if (ndjsonBuffer.trim()) {
+            handleLine(ndjsonBuffer);
+            ndjsonBuffer = '';
+          }
+          if (!timedOut && exitCode === 0 && !resultError) {
+            if (provider === 'codex') {
+              structuredOutput = parseJsonText(lastAgentMessage);
             }
-            if (!timedOut && exitCode === 0 && !resultError) {
-              if (structuredOutput === undefined) {
+            if (structuredOutput === undefined) {
+              onEvent({
+                type: 'error',
+                message: `${config.label} finished without returning structured JSON output.`,
+              });
+            } else if (this.store) {
+              try {
+                onEvent({
+                  type: 'progress',
+                  message:
+                    input.mode === 'study-plan'
+                      ? 'Saving problems and creating your study plan…'
+                      : 'Applying tracker updates…',
+                });
+                const applied =
+                  input.mode === 'study-plan'
+                    ? await applyStudyPlanProposal(
+                        this.store,
+                        structuredOutput as ProposedStudyPlan,
+                        input.dueDate,
+                        searchQueries,
+                        Boolean(input.onlyUnsolved),
+                      )
+                    : await applyFreeformActionsProposal(
+                        this.store,
+                        structuredOutput as ProposedFreeformActions,
+                        searchQueries,
+                      );
+                onEvent({ type: 'applied', ...applied });
+              } catch (err) {
                 onEvent({
                   type: 'error',
                   message:
-                    'Antigravity CLI finished without returning structured JSON output.',
+                    err instanceof Error
+                      ? err.message
+                      : `Failed to apply ${config.label} output.`,
                 });
-              } else if (this.store) {
-                try {
-                  onEvent({
-                    type: 'progress',
-                    message:
-                      input.mode === 'study-plan'
-                        ? 'Saving problems and creating your study plan…'
-                        : 'Applying tracker updates…',
-                  });
-                  const applied =
-                    input.mode === 'study-plan'
-                      ? await applyStudyPlanProposal(
-                          this.store,
-                          structuredOutput as ProposedStudyPlan,
-                          input.dueDate,
-                          searchQueries,
-                          Boolean(input.onlyUnsolved),
-                        )
-                      : await applyFreeformActionsProposal(
-                          this.store,
-                          structuredOutput as ProposedFreeformActions,
-                          searchQueries,
-                        );
-                  onEvent({ type: 'applied', ...applied });
-                } catch (err) {
-                  onEvent({
-                    type: 'error',
-                    message:
-                      err instanceof Error
-                        ? err.message
-                        : 'Failed to apply Antigravity CLI output.',
-                  });
-                }
               }
             }
           }
         } finally {
           cleanup(true);
+          await removeSchemaFile();
           onEvent({
             type: 'done',
             exitCode: exitCode ?? null,

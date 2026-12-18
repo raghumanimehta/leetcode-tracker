@@ -87,9 +87,28 @@ describe('planApplier helpers & schemas', () => {
     expect(findExistingProblem(map, { leetcodeNumber: 999, url: 'https://none.com', title: 'None' })).toBeUndefined();
   });
 
-  it('exports valid JSON schemas', () => {
-    expect(STUDY_PLAN_JSON_SCHEMA).toMatchObject({ type: 'object', properties: expect.any(Object) });
-    expect(FREEFORM_ACTIONS_JSON_SCHEMA).toMatchObject({ type: 'object', properties: expect.any(Object) });
+  it('exports OpenAI/Codex strict JSON schemas (additionalProperties: false, all properties required)', () => {
+    const assertStrictSchema = (node: unknown, pathLabel = 'root'): void => {
+      if (!node || typeof node !== 'object') return;
+      const schema = node as Record<string, unknown>;
+      if (schema.type === 'object') {
+        expect(schema.additionalProperties, `${pathLabel}.additionalProperties`).toBe(false);
+        const props = (schema.properties ?? {}) as Record<string, unknown>;
+        const propKeys = Object.keys(props);
+        expect(schema.required, `${pathLabel}.required`).toEqual(expect.arrayContaining(propKeys));
+        expect((schema.required as unknown[]).length, `${pathLabel}.required.length`).toBe(propKeys.length);
+        for (const [k, v] of Object.entries(props)) {
+          assertStrictSchema(v, `${pathLabel}.${k}`);
+        }
+      }
+      if (schema.items) assertStrictSchema(schema.items, `${pathLabel}[]`);
+      if (Array.isArray(schema.anyOf)) {
+        schema.anyOf.forEach((branch, i) => assertStrictSchema(branch, `${pathLabel}.anyOf[${i}]`));
+      }
+    };
+
+    assertStrictSchema(STUDY_PLAN_JSON_SCHEMA, 'STUDY_PLAN_JSON_SCHEMA');
+    assertStrictSchema(FREEFORM_ACTIONS_JSON_SCHEMA, 'FREEFORM_ACTIONS_JSON_SCHEMA');
   });
 });
 
@@ -369,5 +388,69 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
       difficulty: 'Medium',
     });
     expect(problems[detId].notes).toBe('Original O(1) note\nRevisit edge cases');
+  });
+
+  it('handles explicit null values across all nullable schema fields cleanly', async () => {
+    const existing = await store.createProblem({
+      leetcodeNumber: 1,
+      title: 'Two Sum',
+      url: 'https://leetcode.com/problems/two-sum/',
+      difficulty: 'Easy',
+      topics: ['Array'],
+      companies: ['Google'],
+      solved: true,
+      revise: false,
+      notes: 'Keep me',
+    });
+
+    const planRes = await applyStudyPlanProposal(store, {
+      title: 'Nullable Plan',
+      targetCompany: null,
+      why: 'Test nulls',
+      researchSummary: null,
+      dueDate: null,
+      problems: [
+        {
+          leetcodeNumber: 217,
+          title: 'Contains Duplicate',
+          url: 'https://leetcode.com/problems/contains-duplicate/',
+          difficulty: null,
+          topics: null,
+          companies: null,
+        },
+      ],
+      otherItems: [{ title: 'Mock Interview', url: null, category: null, notes: null }],
+    });
+    const plan = await store.getStudyPlan(planRes.studyPlanId!);
+    expect(plan.targetCompany).toBe('');
+    expect(plan.dueDate).toBeNull();
+    expect(plan.otherItems[0]).toMatchObject({ title: 'Mock Interview', done: false });
+
+    const freeRes = await applyFreeformActionsProposal(store, {
+      summary: 'No-op null update',
+      researchSummary: null,
+      addProblems: null,
+      updateProblems: [
+        {
+          leetcodeNumber: 1,
+          title: null,
+          url: null,
+          difficulty: null,
+          addTopics: null,
+          addCompanies: null,
+          solved: null,
+          revise: null,
+          appendNotes: null,
+        },
+      ],
+      createStudyPlan: null,
+    });
+    expect(freeRes.updatedProblemIds).toEqual([]);
+    const probs = await store.getProblems();
+    expect(probs[existing.id]).toMatchObject({
+      solved: true,
+      revise: false,
+      notes: 'Keep me',
+    });
   });
 });
