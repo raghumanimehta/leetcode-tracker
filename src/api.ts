@@ -13,9 +13,10 @@ import {
   type UpdateStudyPlanInput,
 } from '../shared/types';
 
-const CLI_ROUTE_BY_ID: Record<CliProviderId, string> = Object.fromEntries(
-  CLI_PROVIDERS.map((p) => [p.id, p.route]),
-) as Record<CliProviderId, string>;
+function getCliRoute(provider: CliProviderId): string {
+  const match = CLI_PROVIDERS.find((p) => p.id === provider);
+  return match ? match.route : `/api/cli/${provider}`;
+}
 
 async function readErrorMessage(res: Response): Promise<string> {
   try {
@@ -109,7 +110,7 @@ export const api = {
     onEvent: (event: CliStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<void> => {
-    const res = await fetch(CLI_ROUTE_BY_ID[provider], {
+    const res = await fetch(getCliRoute(provider), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),

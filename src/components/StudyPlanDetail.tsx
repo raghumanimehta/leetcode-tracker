@@ -61,41 +61,57 @@ export function StudyPlanDetail({
   async function handleAddProblem(e: FormEvent) {
     e.preventDefault();
     if (!selectedProblemId) return;
-    await onUpdatePlan(plan.id, { addProblemId: selectedProblemId });
-    setSelectedProblemId('');
+    try {
+      await onUpdatePlan(plan.id, { addProblemId: selectedProblemId });
+      setSelectedProblemId('');
+    } catch {
+      // error is shown in the top-level banner
+    }
   }
 
   async function handleAddOtherItem(e: FormEvent) {
     e.preventDefault();
     if (!itemTitle.trim()) return;
-    await onUpdatePlan(plan.id, {
-      otherItems: [
-        ...plan.otherItems,
-        {
-          title: itemTitle.trim(),
-          category: itemCategory.trim() || undefined,
-          url: itemUrl.trim() || undefined,
-          done: false,
-        },
-      ],
-    });
-    setItemTitle('');
-    setItemCategory('');
-    setItemUrl('');
+    try {
+      await onUpdatePlan(plan.id, {
+        otherItems: [
+          ...plan.otherItems,
+          {
+            title: itemTitle.trim(),
+            category: itemCategory.trim() || undefined,
+            url: itemUrl.trim() || undefined,
+            done: false,
+          },
+        ],
+      });
+      setItemTitle('');
+      setItemCategory('');
+      setItemUrl('');
+    } catch {
+      // error is shown in the top-level banner
+    }
   }
 
   async function handleToggleOtherItem(itemId: string) {
-    await onUpdatePlan(plan.id, {
-      otherItems: plan.otherItems.map((item) =>
-        item.id === itemId ? { ...item, done: !item.done } : item,
-      ),
-    });
+    try {
+      await onUpdatePlan(plan.id, {
+        otherItems: plan.otherItems.map((item) =>
+          item.id === itemId ? { ...item, done: !item.done } : item,
+        ),
+      });
+    } catch {
+      // error is shown in the top-level banner
+    }
   }
 
   async function handleDeleteOtherItem(itemId: string) {
-    await onUpdatePlan(plan.id, {
-      otherItems: plan.otherItems.filter((item) => item.id !== itemId),
-    });
+    try {
+      await onUpdatePlan(plan.id, {
+        otherItems: plan.otherItems.filter((item) => item.id !== itemId),
+      });
+    } catch {
+      // error is shown in the top-level banner
+    }
   }
 
   const hasResearch = Boolean(
@@ -155,7 +171,7 @@ export function StudyPlanDetail({
             className="btn btn-danger"
             onClick={() => {
               if (window.confirm(`Delete study plan "${plan.title}"?`)) {
-                void onDeletePlan(plan.id);
+                onDeletePlan(plan.id);
               }
             }}
           >
@@ -209,9 +225,9 @@ export function StudyPlanDetail({
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm btn-danger"
-                      onClick={() =>
-                        void onUpdatePlan(plan.id, { removeProblemId: id })
-                      }
+                      onClick={() => {
+                        onUpdatePlan(plan.id, { removeProblemId: id }).catch(() => {});
+                      }}
                     >
                       Remove
                     </button>
@@ -231,11 +247,11 @@ export function StudyPlanDetail({
                       className="checkbox"
                       checked={problem.solved}
                       aria-label={`Mark ${problem.title} solved`}
-                      onChange={() =>
-                        void onUpdateProblem(problem.id, {
+                      onChange={() => {
+                        onUpdateProblem(problem.id, {
                           solved: !problem.solved,
-                        })
-                      }
+                        }).catch(() => {});
+                      }}
                     />
                     <a
                       className="problem-link"
@@ -277,20 +293,20 @@ export function StudyPlanDetail({
                         className="checkbox checkbox-revise"
                         checked={problem.revise}
                         aria-label={`Mark ${problem.title} for revision`}
-                        onChange={() =>
-                          void onUpdateProblem(problem.id, {
+                        onChange={() => {
+                          onUpdateProblem(problem.id, {
                             revise: !problem.revise,
-                          })
-                        }
+                          }).catch(() => {});
+                        }}
                       />
                       <span>Revise</span>
                     </label>
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm btn-danger"
-                      onClick={() =>
-                        void onUpdatePlan(plan.id, { removeProblemId: id })
-                      }
+                      onClick={() => {
+                        onUpdatePlan(plan.id, { removeProblemId: id }).catch(() => {});
+                      }}
                     >
                       Remove
                     </button>
@@ -346,7 +362,7 @@ export function StudyPlanDetail({
                     type="checkbox"
                     className="checkbox"
                     checked={item.done}
-                    onChange={() => void handleToggleOtherItem(item.id)}
+                    onChange={() => handleToggleOtherItem(item.id)}
                   />
                   {item.url ? (
                     <a
@@ -373,7 +389,7 @@ export function StudyPlanDetail({
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm btn-danger"
-                  onClick={() => void handleDeleteOtherItem(item.id)}
+                  onClick={() => handleDeleteOtherItem(item.id)}
                 >
                   Remove
                 </button>

@@ -43,14 +43,11 @@ export const CLI_ROUTE_MAP: Record<string, CliProviderId> = Object.fromEntries(
 );
 
 export function getCliProviderConfigs(): Record<CliProviderId, CliProviderConfig> {
-  const bin = (id: CliProviderId, fallback: string) =>
-    process.env[ENV_BIN_KEYS[id]]?.trim() || fallback;
-
   return {
     antigravity: {
       id: 'antigravity',
       label: 'Antigravity CLI',
-      binary: bin('antigravity', 'agy'),
+      binary: process.env[ENV_BIN_KEYS.antigravity]?.trim() || 'agy',
       route: '/api/cli/antigravity',
       buildArgs: (prompt, mode = 'study-plan') => [
         '-p',
@@ -71,7 +68,7 @@ export function getCliProviderConfigs(): Record<CliProviderId, CliProviderConfig
     codex: {
       id: 'codex',
       label: 'Codex CLI',
-      binary: bin('codex', 'codex'),
+      binary: process.env[ENV_BIN_KEYS.codex]?.trim() || 'codex',
       route: '/api/cli/codex',
       buildArgs: (prompt) => [
         'exec',
@@ -88,7 +85,7 @@ export function getCliProviderConfigs(): Record<CliProviderId, CliProviderConfig
     claude: {
       id: 'claude',
       label: 'Claude Code CLI',
-      binary: bin('claude', 'claude'),
+      binary: process.env[ENV_BIN_KEYS.claude]?.trim() || 'claude',
       route: '/api/cli/claude',
       buildArgs: (prompt) => ['-p', prompt, '--permission-mode', 'acceptEdits'],
     },
@@ -176,64 +173,74 @@ export function buildCliPrompt(
       );
     }
 
-    const details = [
-      company && `- Target Company: ${company}`,
-      role && `- Role / Level: ${role}`,
-      due && `- Due Date: ${due}`,
-      input.onlyUnsolved &&
+    const details: string[] = [];
+    if (company) details.push(`- Target Company: ${company}`);
+    if (role) details.push(`- Role / Level: ${role}`);
+    if (due) details.push(`- Due Date: ${due}`);
+    if (input.onlyUnsolved) {
+      details.push(
         '- Filter: ONLY include problems the user has NOT solved yet (exclude every problem marked `solved`).',
-      jd && `- Job Description / Context:\n${jd}`,
-    ].filter(Boolean);
+      );
+    }
+    if (jd) details.push(`- Job Description / Context:\n${jd}`);
 
-    sections.push(
-      isAgy
-        ? [
-            'You are a technical interview prep advisor creating a tailored LeetCode study plan.',
-            'Research and explore high-signal LeetCode problems for this target company and role (use search_web if helpful to verify current interview trends, problem numbers, and canonical LeetCode URLs). Do NOT limit your recommendations to already-tracked problems — prioritize discovering the highest-value problems for this interview.',
-            '',
-            'Do NOT edit files or run shell commands. Return only the structured JSON matching the provided schema — the application backend will deterministically reconcile problems, generate UUIDs, and save changes.',
-            '',
-            'Target interview details:',
-            ...details,
-            '',
-            'Guidelines:',
-            '- Include accurate LeetCode problem numbers, titles, canonical https://leetcode.com/problems/<slug>/ URLs, difficulties (Easy/Medium/Hard), topics, and actual known companies that ask each problem. Do NOT add default notes on LeetCode problems — leave problem notes empty for the user.',
-            '- Provide a clear, actionable `why` explaining the prep strategy and relevant non-LeetCode `otherItems` (e.g., system design, behavioral, language fundamentals).',
-            '- In `researchSummary`, concisely summarize what you researched and found about this company/role interview process and coding patterns, and explain how you arrived at this specific set of problems and prep items. Refer to problems as `LC #<number>` and title — never mention internal UUIDs.',
-          ].join('\n')
-        : [
-            'Read AGENT.md and data/problems.json in this repository.',
-            'I am preparing for the following role/interview:',
-            ...details,
-            '',
-            'Follow AGENT.md: reuse existing problem UUIDs without overwriting solved/notes, add new problems with empty notes and valid UUID v4 IDs, create data/study-plans/<plan-uuid>.json, and print a summary.',
-          ].join('\n'),
-    );
+    if (isAgy) {
+      sections.push(
+        [
+          'You are a technical interview prep advisor creating a tailored LeetCode study plan.',
+          'Research and explore high-signal LeetCode problems for this target company and role (use search_web if helpful to verify current interview trends, problem numbers, and canonical LeetCode URLs). Do NOT limit your recommendations to already-tracked problems — prioritize discovering the highest-value problems for this interview.',
+          '',
+          'Do NOT edit files or run shell commands. Return only the structured JSON matching the provided schema — the application backend will deterministically reconcile problems, generate UUIDs, and save changes.',
+          '',
+          'Target interview details:',
+          ...details,
+          '',
+          'Guidelines:',
+          '- Include accurate LeetCode problem numbers, titles, canonical https://leetcode.com/problems/<slug>/ URLs, difficulties (Easy/Medium/Hard), topics, and actual known companies that ask each problem. Do NOT add default notes on LeetCode problems — leave problem notes empty for the user.',
+          '- Provide a clear, actionable `why` explaining the prep strategy and relevant non-LeetCode `otherItems` (e.g., system design, behavioral, language fundamentals).',
+          '- In `researchSummary`, concisely summarize what you researched and found about this company/role interview process and coding patterns, and explain how you arrived at this specific set of problems and prep items. Refer to problems as `LC #<number>` and title — never mention internal UUIDs.',
+        ].join('\n'),
+      );
+    } else {
+      sections.push(
+        [
+          'Read AGENT.md and data/problems.json in this repository.',
+          'I am preparing for the following role/interview:',
+          ...details,
+          '',
+          'Follow AGENT.md: reuse existing problem UUIDs without overwriting solved/notes, add new problems with empty notes and valid UUID v4 IDs, create data/study-plans/<plan-uuid>.json, and print a summary.',
+        ].join('\n'),
+      );
+    }
   } else {
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
     if (!prompt) {
       throw new StoreError(400, 'Prompt is required for freeform mode');
     }
 
-    sections.push(
-      isAgy
-        ? [
-            'You are a technical interview prep assistant helping manage a LeetCode tracker.',
-            'Research and explore high-signal LeetCode problems as needed (use search_web if helpful). Do NOT limit yourself to already-tracked problems when asked to discover or add problems.',
-            '',
-            'Do NOT edit files or run shell commands. Return only the structured JSON matching the provided schema — the backend will deterministically reconcile problems, generate UUIDs, and save changes.',
-            'In `researchSummary`, briefly explain what you researched and how you arrived at your chosen additions, updates, or study plan.',
-            '',
-            'User request:',
-            prompt,
-          ].join('\n')
-        : [
-            'Read AGENT.md in this repository and preserve all JSON schemas and UUID v4 invariants in data/problems.json and data/study-plans/.',
-            '',
-            'User request:',
-            prompt,
-          ].join('\n'),
-    );
+    if (isAgy) {
+      sections.push(
+        [
+          'You are a technical interview prep assistant helping manage a LeetCode tracker.',
+          'Research and explore high-signal LeetCode problems as needed (use search_web if helpful). Do NOT limit yourself to already-tracked problems when asked to discover or add problems.',
+          '',
+          'Do NOT edit files or run shell commands. Return only the structured JSON matching the provided schema — the backend will deterministically reconcile problems, generate UUIDs, and save changes.',
+          'In `researchSummary`, briefly explain what you researched and how you arrived at your chosen additions, updates, or study plan.',
+          '',
+          'User request:',
+          prompt,
+        ].join('\n'),
+      );
+    } else {
+      sections.push(
+        [
+          'Read AGENT.md in this repository and preserve all JSON schemas and UUID v4 invariants in data/problems.json and data/study-plans/.',
+          '',
+          'User request:',
+          prompt,
+        ].join('\n'),
+      );
+    }
   }
 
   if (customInstructions) {
@@ -326,14 +333,15 @@ export class CliRunner {
       CLI_PROVIDERS.map(async ({ id }) => {
         const config = configs[id];
         const resolvedPath = await this.resolveBinaryFn(config.binary);
-        return {
+        const status: CliProviderStatus = {
           id: config.id,
           label: config.label,
           binary: config.binary,
           route: config.route,
           available: Boolean(resolvedPath),
-          ...(resolvedPath ? { resolvedPath } : {}),
         };
+        if (resolvedPath) status.resolvedPath = resolvedPath;
+        return status;
       }),
     );
   }
@@ -392,7 +400,6 @@ export class CliRunner {
     let childExited = false;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
     let runTimeout: ReturnType<typeof setTimeout> | null = null;
-    let resolveFinished: (() => void) | null = null;
 
     let ndjsonBuffer = '';
     let structuredOutput: unknown = undefined;
@@ -436,24 +443,6 @@ export class CliRunner {
       killTimer.unref?.();
     };
 
-    if (this.timeoutMs > 0) {
-      runTimeout = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        timedOut = true;
-        onEvent({
-          type: 'error',
-          message: `CLI run timed out after ${Math.max(1, Math.round(this.timeoutMs / 1000))}s.`,
-        });
-        terminate('SIGTERM');
-        scheduleForceKill();
-        cleanup(false);
-        onEvent({ type: 'done', exitCode: null, signal: 'SIGTERM' });
-        resolveFinished?.();
-      }, this.timeoutMs);
-      runTimeout.unref?.();
-    }
-
     const handleAgyLine = (rawLine: string) => {
       const line = rawLine.trim();
       if (!line) return;
@@ -483,14 +472,14 @@ export class CliRunner {
           const rawQuery = (toolInfo?.parameters as Record<string, unknown> | undefined)?.query;
           const query = typeof rawQuery === 'string' && rawQuery.trim() ? rawQuery.trim() : undefined;
           if (query && !searchQueries.includes(query)) searchQueries.push(query);
-          onEvent({
-            type: 'progress',
-            message:
-              searchQueries.length > 0
-                ? `Researching interview patterns (${searchQueries.length} ${searchQueries.length === 1 ? 'search' : 'searches'})…`
-                : 'Researching interview patterns…',
-            ...(query ? { searchQuery: query } : {}),
-          });
+
+          const message =
+            searchQueries.length > 0
+              ? `Researching interview patterns (${searchQueries.length} ${searchQueries.length === 1 ? 'search' : 'searches'})…`
+              : 'Researching interview patterns…';
+          const progressEvent: CliStreamEvent = { type: 'progress', message };
+          if (query) progressEvent.searchQuery = query;
+          onEvent(progressEvent);
         } else {
           onEvent({ type: 'progress', message: 'Analyzing requirements…' });
         }
@@ -505,12 +494,13 @@ export class CliRunner {
           return;
         }
         if (res.status === 'ERROR' || res.is_error === true) {
-          resultError =
-            typeof res.error === 'string'
-              ? res.error
-              : typeof res.response === 'string' && res.response.trim()
-                ? res.response.trim()
-                : 'Antigravity CLI returned an error result.';
+          if (typeof res.error === 'string') {
+            resultError = res.error;
+          } else if (typeof res.response === 'string' && res.response.trim()) {
+            resultError = res.response.trim();
+          } else {
+            resultError = 'Antigravity CLI returned an error result.';
+          }
           onEvent({ type: 'error', message: resultError });
           return;
         }
@@ -523,7 +513,23 @@ export class CliRunner {
     };
 
     const finished = new Promise<void>((resolve) => {
-      resolveFinished = resolve;
+      if (this.timeoutMs > 0) {
+        runTimeout = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          timedOut = true;
+          onEvent({
+            type: 'error',
+            message: `CLI run timed out after ${Math.max(1, Math.round(this.timeoutMs / 1000))}s.`,
+          });
+          terminate('SIGTERM');
+          scheduleForceKill();
+          cleanup(false);
+          onEvent({ type: 'done', exitCode: null, signal: 'SIGTERM' });
+          resolve();
+        }, this.timeoutMs);
+        runTimeout.unref?.();
+      }
 
       child.stdout?.on('data', (chunk: Buffer | string) => {
         if (settled) return;
@@ -555,7 +561,7 @@ export class CliRunner {
         resolve();
       });
 
-      child.on('close', (exitCode, signal) => {
+      child.on('close', async (exitCode, signal) => {
         childExited = true;
         if (settled) {
           cleanup(true);
@@ -563,66 +569,64 @@ export class CliRunner {
         }
         settled = true;
 
-        void (async () => {
-          try {
-            if (provider === 'antigravity') {
-              if (ndjsonBuffer.trim()) {
-                handleAgyLine(ndjsonBuffer);
-                ndjsonBuffer = '';
-              }
-              if (!timedOut && exitCode === 0 && !resultError) {
-                if (structuredOutput === undefined) {
+        try {
+          if (provider === 'antigravity') {
+            if (ndjsonBuffer.trim()) {
+              handleAgyLine(ndjsonBuffer);
+              ndjsonBuffer = '';
+            }
+            if (!timedOut && exitCode === 0 && !resultError) {
+              if (structuredOutput === undefined) {
+                onEvent({
+                  type: 'error',
+                  message:
+                    'Antigravity CLI finished without returning structured JSON output.',
+                });
+              } else if (this.store) {
+                try {
+                  onEvent({
+                    type: 'progress',
+                    message:
+                      input.mode === 'study-plan'
+                        ? 'Saving problems and creating your study plan…'
+                        : 'Applying tracker updates…',
+                  });
+                  const applied =
+                    input.mode === 'study-plan'
+                      ? await applyStudyPlanProposal(
+                          this.store,
+                          structuredOutput as ProposedStudyPlan,
+                          input.dueDate,
+                          searchQueries,
+                          Boolean(input.onlyUnsolved),
+                        )
+                      : await applyFreeformActionsProposal(
+                          this.store,
+                          structuredOutput as ProposedFreeformActions,
+                          searchQueries,
+                        );
+                  onEvent({ type: 'applied', ...applied });
+                } catch (err) {
                   onEvent({
                     type: 'error',
                     message:
-                      'Antigravity CLI finished without returning structured JSON output.',
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to apply Antigravity CLI output.',
                   });
-                } else if (this.store) {
-                  try {
-                    onEvent({
-                      type: 'progress',
-                      message:
-                        input.mode === 'study-plan'
-                          ? 'Saving problems and creating your study plan…'
-                          : 'Applying tracker updates…',
-                    });
-                    const applied =
-                      input.mode === 'study-plan'
-                        ? await applyStudyPlanProposal(
-                            this.store,
-                            structuredOutput as ProposedStudyPlan,
-                            input.dueDate,
-                            searchQueries,
-                            Boolean(input.onlyUnsolved),
-                          )
-                        : await applyFreeformActionsProposal(
-                            this.store,
-                            structuredOutput as ProposedFreeformActions,
-                            searchQueries,
-                          );
-                    onEvent({ type: 'applied', ...applied });
-                  } catch (err) {
-                    onEvent({
-                      type: 'error',
-                      message:
-                        err instanceof Error
-                          ? err.message
-                          : 'Failed to apply Antigravity CLI output.',
-                    });
-                  }
                 }
               }
             }
-          } finally {
-            cleanup(true);
-            onEvent({
-              type: 'done',
-              exitCode: exitCode ?? null,
-              signal: signal ?? null,
-            });
-            resolve();
           }
-        })();
+        } finally {
+          cleanup(true);
+          onEvent({
+            type: 'done',
+            exitCode: exitCode ?? null,
+            signal: signal ?? null,
+          });
+          resolve();
+        }
       });
     });
 

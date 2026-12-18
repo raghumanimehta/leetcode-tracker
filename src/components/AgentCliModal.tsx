@@ -15,10 +15,7 @@ const QUICK_PROMPTS = [
   'Fill in missing topics and difficulties for my existing problems.',
   'Add concise pattern & complexity notes for my problems marked Revise.',
 ];
-const ANSI_REGEX = new RegExp(
-  `${String.fromCharCode(27)}(?:\\[[0-9;]*[a-zA-Z]|\\][^\\x07]*\\x07)`,
-  'g',
-);
+const ANSI_REGEX = /\x1b(?:\[[0-9;]*[a-zA-Z]|\][^\x07]*\x07)/g;
 
 interface AgentCliModalProps {
   initialMode: CliTaskMode;
@@ -83,7 +80,11 @@ export function AgentCliModal({
     return () => window.clearInterval(id);
   }, [running]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   function closeModal() {
     abortRef.current?.abort();
@@ -128,7 +129,7 @@ export function AgentCliModal({
     let doneSeen = false;
     let exitCode: number | null = null;
     let streamError: string | null = null;
-    const appliedRef: { current: ApplyProposalResult | null } = { current: null };
+    let appliedResult: ApplyProposalResult | null = null;
     const liveQueries: string[] = [];
     let logs = '';
 
@@ -146,7 +147,7 @@ export function AgentCliModal({
             logs += ev.chunk.replace(ANSI_REGEX, '');
           } else if (ev.type === 'applied') {
             const { type: _, ...res } = ev;
-            appliedRef.current = { ...res, searchQueries: res.searchQueries ?? liveQueries };
+            appliedResult = { ...res, searchQueries: res.searchQueries ?? liveQueries };
           } else if (ev.type === 'error') {
             streamError = ev.message;
           } else if (ev.type === 'done') {
@@ -171,7 +172,7 @@ export function AgentCliModal({
       }
 
       await onSuccess();
-      const result = appliedRef.current;
+      const result = appliedResult as ApplyProposalResult | null;
       if (result?.studyPlanId && onPlanCreated) {
         onPlanCreated(result.studyPlanId, result.summary);
         onClose();
@@ -207,8 +208,30 @@ export function AgentCliModal({
       ? Boolean(targetCompany.trim() || roleTitle.trim() || jobDescription.trim())
       : Boolean(freeformPrompt.trim()));
 
+  let modalTitle: string;
+  if (running) {
+    modalTitle = mode === 'study-plan' ? 'Generating Study Plan' : 'Running Agent';
+  } else if (outcome) {
+    modalTitle = 'Agent Complete';
+  } else {
+    modalTitle = mode === 'study-plan' ? 'Generate Study Plan' : 'Run Freeform Prompt';
+  }
+
+  let loadingTitle = 'Working on your request…';
+  if (mode === 'study-plan') {
+    const company = targetCompany.trim();
+    loadingTitle = company
+      ? `Generating your ${company} study plan…`
+      : 'Generating your study plan…';
+  }
+
   return (
-    <div className="modal-backdrop" onClick={() => !running && closeModal()}>
+    <div
+      className="modal-backdrop"
+      onClick={() => {
+        if (!running) closeModal();
+      }}
+    >
       <div
         className="modal modal-md"
         onClick={(e) => e.stopPropagation()}
@@ -218,17 +241,7 @@ export function AgentCliModal({
       >
         <div className="modal-header">
           <div className="modal-title-group">
-            <h2>
-              {running
-                ? mode === 'study-plan'
-                  ? 'Generating Study Plan'
-                  : 'Running Agent'
-                : outcome
-                  ? 'Agent Complete'
-                  : mode === 'study-plan'
-                    ? 'Generate Study Plan'
-                    : 'Run Freeform Prompt'}
-            </h2>
+            <h2>{modalTitle}</h2>
             {!running && !outcome && (
               <span className={`badge ${cliUnavailable ? 'badge-hard' : ''}`}>{providerLabel}</span>
             )}
@@ -243,13 +256,7 @@ export function AgentCliModal({
         {running ? (
           <div className="agent-loading-screen" role="status" aria-live="polite">
             <div className="agent-spinner" aria-hidden="true" />
-            <h3 className="agent-loading-title">
-              {mode === 'study-plan'
-                ? targetCompany.trim()
-                  ? `Generating your ${targetCompany.trim()} study plan…`
-                  : 'Generating your study plan…'
-                : 'Working on your request…'}
-            </h3>
+            <h3 className="agent-loading-title">{loadingTitle}</h3>
             <p className="agent-loading-subtitle">{progressMessage}</p>
             <div className="agent-loading-meta">
               <span>{providerLabel}</span>

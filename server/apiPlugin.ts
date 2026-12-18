@@ -240,11 +240,11 @@ export function localApiPlugin(dataDir?: string, cliRunner?: CliRunner): Plugin 
   return {
     name: 'local-api-plugin',
     configureServer(server) {
-      void store.ensureInitialized();
+      store.ensureInitialized().catch(console.error);
       server.middlewares.use(middleware);
     },
     configurePreviewServer(server) {
-      void store.ensureInitialized();
+      store.ensureInitialized().catch(console.error);
       server.middlewares.use(middleware);
     },
   };

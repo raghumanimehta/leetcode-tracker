@@ -12,20 +12,20 @@ export function ResearchSummary({
   emptyText,
 }: ResearchSummaryProps) {
   const queries = searchQueries ?? [];
-  const hasSummary = Boolean(researchSummary?.trim());
+  const summary = researchSummary?.trim() ?? '';
   const hasQueries = queries.length > 0;
 
-  if (!hasSummary && !hasQueries && !emptyText) {
+  if (!summary && !hasQueries && !emptyText) {
     return null;
   }
 
   return (
     <div className="research-summary-body">
-      {(hasSummary || emptyText) && (
+      {(summary || emptyText) && (
         <div>
           <div className="section-label">How the agent reached this conclusion</div>
-          {hasSummary ? (
-            <MarkdownView text={researchSummary!} />
+          {summary ? (
+            <MarkdownView text={summary} />
           ) : (
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>
               {emptyText}

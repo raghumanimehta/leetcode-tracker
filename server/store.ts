@@ -64,8 +64,11 @@ function normalizeDueDate(value: unknown): string | null {
   return value.trim() || null;
 }
 
-const optStr = (v: unknown): string | undefined =>
-  typeof v === 'string' && v.trim() ? v.trim() : undefined;
+export function trimOrUndefined(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
 
 function normalizeStudyPlanItems(items?: unknown): StudyPlanItem[] {
   if (items == null) return [];
@@ -74,28 +77,30 @@ function normalizeStudyPlanItems(items?: unknown): StudyPlanItem[] {
   }
   return items.map((raw) => {
     const item = raw as StudyPlanItemInput;
-    const title = optStr(item?.title);
+    const title = trimOrUndefined(item?.title);
     if (!title) {
       throw new StoreError(400, 'Each study plan item must have a non-empty title');
     }
     if (item.id) assertUuid(item.id, 'study plan item ID');
-    const url = optStr(item.url);
-    const category = optStr(item.category);
-    const notes = optStr(item.notes);
-    return {
+
+    const normalized: StudyPlanItem = {
       id: item.id ?? crypto.randomUUID(),
       title,
       done: Boolean(item.done),
-      ...(url ? { url } : {}),
-      ...(category ? { category } : {}),
-      ...(notes ? { notes } : {}),
     };
+    const url = trimOrUndefined(item.url);
+    const category = trimOrUndefined(item.category);
+    const notes = trimOrUndefined(item.notes);
+    if (url) normalized.url = url;
+    if (category) normalized.category = category;
+    if (notes) normalized.notes = notes;
+    return normalized;
   });
 }
 
 function normalizeProblemRecord(fallbackId: string, raw: Partial<Problem>): Problem {
-  return {
-    id: optStr(raw.id) ?? fallbackId,
+  const problem: Problem = {
+    id: trimOrUndefined(raw.id) ?? fallbackId,
     title: typeof raw.title === 'string' ? raw.title : '',
     url: typeof raw.url === 'string' ? raw.url : '',
     topics: Array.isArray(raw.topics)
@@ -108,49 +113,57 @@ function normalizeProblemRecord(fallbackId: string, raw: Partial<Problem>): Prob
     revise: Boolean(raw.revise),
     notes: typeof raw.notes === 'string' ? raw.notes : '',
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
-    ...(isValidLeetCodeNumber(raw.leetcodeNumber)
-      ? { leetcodeNumber: raw.leetcodeNumber }
-      : {}),
-    ...(isValidDifficulty(raw.difficulty) ? { difficulty: raw.difficulty } : {}),
   };
+  if (isValidLeetCodeNumber(raw.leetcodeNumber)) {
+    problem.leetcodeNumber = raw.leetcodeNumber;
+  }
+  if (isValidDifficulty(raw.difficulty)) {
+    problem.difficulty = raw.difficulty;
+  }
+  return problem;
 }
 
 function normalizeStudyPlanRecord(raw: Partial<StudyPlan>, fallbackId: string): StudyPlan {
-  const researchSummary = optStr(raw.researchSummary);
-  const searchQueries = Array.isArray(raw.searchQueries)
-    ? normalizeStringArray(raw.searchQueries)
-    : [];
-  return {
+  const otherItems: StudyPlanItem[] = [];
+  if (Array.isArray(raw.otherItems)) {
+    for (const item of raw.otherItems) {
+      const normalized: StudyPlanItem = {
+        id:
+          typeof item?.id === 'string' && UUID_REGEX.test(item.id)
+            ? item.id
+            : crypto.randomUUID(),
+        title: typeof item?.title === 'string' ? item.title : '',
+        done: Boolean(item?.done),
+      };
+      const url = trimOrUndefined(item?.url);
+      const category = trimOrUndefined(item?.category);
+      const notes = trimOrUndefined(item?.notes);
+      if (url) normalized.url = url;
+      if (category) normalized.category = category;
+      if (notes) normalized.notes = notes;
+      otherItems.push(normalized);
+    }
+  }
+
+  const plan: StudyPlan = {
     id: typeof raw.id === 'string' && UUID_REGEX.test(raw.id) ? raw.id : fallbackId,
     title: typeof raw.title === 'string' ? raw.title : '',
     targetCompany: typeof raw.targetCompany === 'string' ? raw.targetCompany : '',
     why: typeof raw.why === 'string' ? raw.why : '',
-    ...(researchSummary ? { researchSummary } : {}),
-    ...(searchQueries.length ? { searchQueries } : {}),
-    dueDate: optStr(raw.dueDate) ?? null,
+    dueDate: trimOrUndefined(raw.dueDate) ?? null,
     problemIds: Array.isArray(raw.problemIds)
       ? raw.problemIds.filter((v): v is string => typeof v === 'string')
       : [],
-    otherItems: Array.isArray(raw.otherItems)
-      ? raw.otherItems.map((item) => {
-          const url = optStr(item?.url);
-          const category = optStr(item?.category);
-          const notes = optStr(item?.notes);
-          return {
-            id:
-              typeof item?.id === 'string' && UUID_REGEX.test(item.id)
-                ? item.id
-                : crypto.randomUUID(),
-            title: typeof item?.title === 'string' ? item.title : '',
-            done: Boolean(item?.done),
-            ...(url ? { url } : {}),
-            ...(category ? { category } : {}),
-            ...(notes ? { notes } : {}),
-          };
-        })
-      : [],
+    otherItems,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
   };
+  const researchSummary = trimOrUndefined(raw.researchSummary);
+  if (researchSummary) plan.researchSummary = researchSummary;
+  if (Array.isArray(raw.searchQueries)) {
+    const searchQueries = normalizeStringArray(raw.searchQueries);
+    if (searchQueries.length > 0) plan.searchQueries = searchQueries;
+  }
+  return plan;
 }
 
 async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
@@ -222,20 +235,21 @@ export class LocalStore {
     return this.readProblemsFile();
   }
 
-  async applyProblemsBatch<T>(
-    mutator: (problems: ProblemsMap) => { changed: boolean; result: T },
-  ): Promise<T> {
+  async updateProblems<T>(updater: (problems: ProblemsMap) => T): Promise<T> {
     return this.enqueueWrite(async () => {
       const problems = await this.readProblemsFile();
-      const { changed, result } = mutator(problems);
-      if (changed) await writeJsonAtomic(this.problemsFile, problems);
+      const before = JSON.stringify(problems);
+      const result = updater(problems);
+      if (JSON.stringify(problems) !== before) {
+        await writeJsonAtomic(this.problemsFile, problems);
+      }
       return result;
     });
   }
 
   async createProblem(input: CreateProblemInput): Promise<Problem> {
-    const title = optStr(input.title);
-    const url = optStr(input.url);
+    const title = trimOrUndefined(input.title);
+    const url = trimOrUndefined(input.url);
     if (!title) throw new StoreError(400, 'Problem title is required');
     if (!url) throw new StoreError(400, 'Problem url is required');
     if (input.id !== undefined) assertUuid(input.id, 'problem ID');
@@ -267,9 +281,13 @@ export class LocalStore {
         revise: Boolean(input.revise),
         notes: input.notes ?? '',
         updatedAt: new Date().toISOString(),
-        ...(input.leetcodeNumber !== undefined ? { leetcodeNumber: input.leetcodeNumber } : {}),
-        ...(input.difficulty !== undefined ? { difficulty: input.difficulty } : {}),
       };
+      if (input.leetcodeNumber !== undefined) {
+        problem.leetcodeNumber = input.leetcodeNumber;
+      }
+      if (input.difficulty !== undefined) {
+        problem.difficulty = input.difficulty;
+      }
       problems[id] = problem;
       await writeJsonAtomic(this.problemsFile, problems);
       return problem;
@@ -285,12 +303,12 @@ export class LocalStore {
 
       const updated: Problem = { ...existing };
       if (patch.title !== undefined) {
-        const title = optStr(patch.title);
+        const title = trimOrUndefined(patch.title);
         if (!title) throw new StoreError(400, 'Problem title cannot be empty');
         updated.title = title;
       }
       if (patch.url !== undefined) {
-        const url = optStr(patch.url);
+        const url = trimOrUndefined(patch.url);
         if (!url) throw new StoreError(400, 'Problem url cannot be empty');
         updated.url = url;
       }
@@ -389,23 +407,23 @@ export class LocalStore {
   }
 
   async createStudyPlan(input: CreateStudyPlanInput): Promise<StudyPlan> {
-    const title = optStr(input.title);
+    const title = trimOrUndefined(input.title);
     if (!title) throw new StoreError(400, 'Study plan title is required');
-    const researchSummary = optStr(input.researchSummary);
+    const researchSummary = trimOrUndefined(input.researchSummary);
     const searchQueries = normalizeStringArray(input.searchQueries);
 
     const plan: StudyPlan = {
       id: crypto.randomUUID(),
       title,
-      targetCompany: optStr(input.targetCompany) ?? '',
+      targetCompany: trimOrUndefined(input.targetCompany) ?? '',
       why: typeof input.why === 'string' ? input.why : '',
-      ...(researchSummary ? { researchSummary } : {}),
-      ...(searchQueries.length ? { searchQueries } : {}),
       dueDate: normalizeDueDate(input.dueDate),
       problemIds: this.validateProblemIds(input.problemIds),
       otherItems: normalizeStudyPlanItems(input.otherItems),
       updatedAt: new Date().toISOString(),
     };
+    if (researchSummary) plan.researchSummary = researchSummary;
+    if (searchQueries.length > 0) plan.searchQueries = searchQueries;
 
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
@@ -419,7 +437,7 @@ export class LocalStore {
     return this.enqueueWrite(async () => {
       const updated: StudyPlan = { ...(await this.getStudyPlan(id)) };
       if (patch.title !== undefined) {
-        const title = optStr(patch.title);
+        const title = trimOrUndefined(patch.title);
         if (!title) throw new StoreError(400, 'Study plan title cannot be empty');
         updated.title = title;
       }

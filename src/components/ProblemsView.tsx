@@ -72,14 +72,8 @@ export function ProblemsView({
     });
   }, [problemList, search, statusFilter, companyFilter]);
 
-  const solvedCount = useMemo(
-    () => problemList.filter((p) => p.solved).length,
-    [problemList],
-  );
-  const reviseCount = useMemo(
-    () => problemList.filter((p) => p.revise).length,
-    [problemList],
-  );
+  const solvedCount = problemList.filter((p) => p.solved).length;
+  const reviseCount = problemList.filter((p) => p.revise).length;
 
   return (
     <section>
@@ -157,7 +151,9 @@ export function ProblemsView({
                       className="checkbox"
                       checked={p.solved}
                       aria-label={`Mark ${p.title} solved`}
-                      onChange={() => void onUpdate(p.id, { solved: !p.solved })}
+                      onChange={() => {
+                        onUpdate(p.id, { solved: !p.solved }).catch(() => {});
+                      }}
                     />
                   </td>
                   <td>
@@ -219,7 +215,9 @@ export function ProblemsView({
                       className="checkbox checkbox-revise"
                       checked={p.revise}
                       aria-label={`Mark ${p.title} for revision`}
-                      onChange={() => void onUpdate(p.id, { revise: !p.revise })}
+                      onChange={() => {
+                        onUpdate(p.id, { revise: !p.revise }).catch(() => {});
+                      }}
                     />
                   </td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
@@ -235,7 +233,7 @@ export function ProblemsView({
                       className="btn btn-ghost btn-sm btn-danger"
                       onClick={() => {
                         if (window.confirm(`Delete "${p.title}"?`)) {
-                          void onDelete(p.id);
+                          onDelete(p.id);
                         }
                       }}
                     >

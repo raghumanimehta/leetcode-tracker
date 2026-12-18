@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CLI_PROVIDERS,
   type CliProviderId,
@@ -60,7 +60,7 @@ export function App() {
     summary: string;
   } | null>(null);
 
-  const loadAll = useCallback(async () => {
+  async function loadAll() {
     try {
       setError(null);
       const [fetchedProblems, fetchedPlans] = await Promise.all([
@@ -74,9 +74,9 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }
 
-  const loadCliStatus = useCallback(async () => {
+  async function loadCliStatus() {
     try {
       const statuses = await api.getCliStatus();
       setCliStatuses(statuses);
@@ -87,12 +87,12 @@ export function App() {
     } catch {
       // keep UI functional even if CLI status check fails
     }
-  }, []);
+  }
 
   useEffect(() => {
-    void loadAll();
-    void loadCliStatus();
-  }, [loadAll, loadCliStatus]);
+    loadAll();
+    loadCliStatus();
+  }, []);
 
   function handleSelectCli(cli: CliProviderId) {
     setSelectedCli(cli);
@@ -103,43 +103,31 @@ export function App() {
     }
   }
 
-  async function runMutation(
-    task: () => Promise<void>,
-    fallbackMessage: string,
-    rethrow = false,
-  ): Promise<void> {
+  async function handleCreateProblem(input: CreateProblemInput) {
+    setError(null);
     try {
-      setError(null);
-      await task();
+      const created = await api.createProblem(input);
+      setProblems((prev) => ({ ...prev, [created.id]: created }));
     } catch (err) {
-      const message = err instanceof Error ? err.message : fallbackMessage;
-      setError(message);
-      if (rethrow) throw err;
+      setError(err instanceof Error ? err.message : 'Failed to create problem');
+      throw err;
     }
   }
 
-  const handleCreateProblem = (input: CreateProblemInput) =>
-    runMutation(
-      async () => {
-        const created = await api.createProblem(input);
-        setProblems((prev) => ({ ...prev, [created.id]: created }));
-      },
-      'Failed to create problem',
-      true,
-    );
+  async function handleUpdateProblem(id: string, patch: UpdateProblemInput) {
+    setError(null);
+    try {
+      const updated = await api.updateProblem(id, patch);
+      setProblems((prev) => ({ ...prev, [id]: updated }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update problem');
+      throw err;
+    }
+  }
 
-  const handleUpdateProblem = (id: string, patch: UpdateProblemInput) =>
-    runMutation(
-      async () => {
-        const updated = await api.updateProblem(id, patch);
-        setProblems((prev) => ({ ...prev, [id]: updated }));
-      },
-      'Failed to update problem',
-      true,
-    );
-
-  const handleDeleteProblem = (id: string) =>
-    runMutation(async () => {
+  async function handleDeleteProblem(id: string) {
+    setError(null);
+    try {
       await api.deleteProblem(id);
       setProblems((prev) => {
         const next = { ...prev };
@@ -153,40 +141,60 @@ export function App() {
             : p,
         ),
       );
-    }, 'Failed to delete problem');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete problem');
+    }
+  }
 
-  const handleCreatePlan = (input: CreateStudyPlanInput) =>
-    runMutation(
-      async () => {
-        const created = await api.createStudyPlan(input);
-        setPlans((prev) => [created, ...prev]);
-      },
-      'Failed to create study plan',
-      true,
-    );
+  async function handleCreatePlan(input: CreateStudyPlanInput) {
+    setError(null);
+    try {
+      const created = await api.createStudyPlan(input);
+      setPlans((prev) => [created, ...prev]);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to create study plan',
+      );
+      throw err;
+    }
+  }
 
-  const handleUpdatePlan = (id: string, patch: UpdateStudyPlanInput) =>
-    runMutation(
-      async () => {
-        const updated = await api.updateStudyPlan(id, patch);
-        setPlans((prev) => prev.map((p) => (p.id === id ? updated : p)));
-      },
-      'Failed to update study plan',
-      true,
-    );
+  async function handleUpdatePlan(id: string, patch: UpdateStudyPlanInput) {
+    setError(null);
+    try {
+      const updated = await api.updateStudyPlan(id, patch);
+      setPlans((prev) => prev.map((p) => (p.id === id ? updated : p)));
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to update study plan',
+      );
+      throw err;
+    }
+  }
 
-  const handleDeletePlan = (id: string) =>
-    runMutation(async () => {
+  async function handleDeletePlan(id: string) {
+    setError(null);
+    try {
       await api.deleteStudyPlan(id);
       setPlans((prev) => prev.filter((p) => p.id !== id));
       setSelectedPlanId((cur) => (cur === id ? null : cur));
-    }, 'Failed to delete study plan');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to delete study plan',
+      );
+    }
+  }
 
   const totalProblems = Object.keys(problems).length;
   const solvedProblems = Object.values(problems).filter((p) => p.solved).length;
   const activeCliStatus = cliStatuses.find((s) => s.id === selectedCli);
   const cliOptions =
     cliStatuses.length > 0 ? cliStatuses : FALLBACK_CLI_STATUSES;
+
+  let cliStatusClass = 'unknown';
+  if (activeCliStatus) {
+    cliStatusClass = activeCliStatus.available ? 'available' : 'missing';
+  }
 
   return (
     <div className="app-shell">
@@ -227,13 +235,7 @@ export function App() {
 
           <div className="cli-picker" title="Select local AI CLI provider">
             <span
-              className={`cli-status-dot ${
-                activeCliStatus === undefined
-                  ? 'unknown'
-                  : activeCliStatus.available
-                    ? 'available'
-                    : 'missing'
-              }`}
+              className={`cli-status-dot ${cliStatusClass}`}
               aria-hidden="true"
             />
             <select
@@ -268,8 +270,8 @@ export function App() {
             className="btn btn-ghost btn-sm"
             title="Reload from disk (useful after agent edits)"
             onClick={() => {
-              void loadAll();
-              void loadCliStatus();
+              loadAll();
+              loadCliStatus();
             }}
           >
             ↻ Reload
