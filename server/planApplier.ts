@@ -1,12 +1,10 @@
 import crypto from 'node:crypto';
-import type {
-  ApplyProposalResult,
-  Problem,
-  ProblemsMap,
-  ProposedFreeformActions,
-  ProposedProblem,
-  ProposedStudyPlan,
-  StudyPlanItemInput,
+import {
+  defaultDueDate,
+  type ApplyProposalResult,
+  type Difficulty,
+  type Problem,
+  type ProblemsMap,
 } from '../shared/types';
 import {
   isValidDifficulty,
@@ -15,6 +13,47 @@ import {
   StoreError,
   trimOrUndefined,
 } from './store';
+
+export type TriStateBoolean = 'true' | 'false' | 'unchanged';
+export type DifficultyUpdate = Difficulty | 'unchanged';
+
+export interface ProposedProblem {
+  leetcodeNumber: number;
+  title: string;
+  url: string;
+  difficulty: Difficulty;
+  topics: string[];
+  companies: string[];
+}
+
+export interface ProposedStudyPlan {
+  title: string;
+  targetCompany: string;
+  why: string;
+  researchSummary: string;
+  dueDate: string;
+  problems: ProposedProblem[];
+  agentChecklist: string[];
+}
+
+export interface ProposedProblemUpdate {
+  leetcodeNumber: number;
+  title: string;
+  url: string;
+  difficulty: DifficultyUpdate;
+  addTopics: string[];
+  addCompanies: string[];
+  solved: TriStateBoolean;
+  revise: TriStateBoolean;
+  appendNotes: string;
+}
+
+export interface ProposedFreeformActions {
+  summary: string;
+  researchSummary: string;
+  addProblems: ProposedProblem[];
+  updateProblems: ProposedProblemUpdate[];
+}
 
 const UUID_V5_NAMESPACE = Buffer.from('6ba7b8119dad11d180b400c04fd430c8', 'hex');
 
@@ -42,9 +81,9 @@ export function canonicalProblemKey(
 export function findExistingProblem(
   problems: ProblemsMap,
   candidate: {
-    leetcodeNumber?: number | null;
-    url?: string | null;
-    title?: string | null;
+    leetcodeNumber?: number;
+    url?: string;
+    title?: string;
   },
 ): Problem | undefined {
   const list = Object.values(problems);
@@ -69,12 +108,12 @@ const PROPOSED_PROBLEM_SCHEMA: Record<string, unknown> = {
   additionalProperties: false,
   required: ['leetcodeNumber', 'title', 'url', 'difficulty', 'topics', 'companies'],
   properties: {
-    leetcodeNumber: { type: ['integer', 'null'] },
+    leetcodeNumber: { type: 'integer' },
     title: { type: 'string' },
     url: { type: 'string' },
-    difficulty: { type: ['string', 'null'], enum: ['Easy', 'Medium', 'Hard', null] },
-    topics: { type: ['array', 'null'], items: { type: 'string' } },
-    companies: { type: ['array', 'null'], items: { type: 'string' } },
+    difficulty: { type: 'string', enum: ['Easy', 'Medium', 'Hard'] },
+    topics: { type: 'array', items: { type: 'string' } },
+    companies: { type: 'array', items: { type: 'string' } },
   },
 };
 
@@ -88,48 +127,29 @@ export const STUDY_PLAN_JSON_SCHEMA: Record<string, unknown> = {
     'researchSummary',
     'dueDate',
     'problems',
-    'otherItems',
+    'agentChecklist',
   ],
   properties: {
     title: { type: 'string' },
-    targetCompany: { type: ['string', 'null'] },
+    targetCompany: { type: 'string' },
     why: { type: 'string' },
     researchSummary: { type: 'string' },
-    dueDate: { type: ['string', 'null'] },
+    dueDate: { type: 'string' },
     problems: { type: 'array', items: PROPOSED_PROBLEM_SCHEMA },
-    otherItems: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['title', 'url', 'category', 'notes'],
-        properties: {
-          title: { type: 'string' },
-          url: { type: ['string', 'null'] },
-          category: { type: ['string', 'null'] },
-          notes: { type: ['string', 'null'] },
-        },
-      },
-    },
+    agentChecklist: { type: 'array', items: { type: 'string' } },
   },
 };
 
 export const FREEFORM_ACTIONS_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
-  required: [
-    'summary',
-    'researchSummary',
-    'addProblems',
-    'updateProblems',
-    'createStudyPlan',
-  ],
+  required: ['summary', 'researchSummary', 'addProblems', 'updateProblems'],
   properties: {
     summary: { type: 'string' },
     researchSummary: { type: 'string' },
-    addProblems: { type: ['array', 'null'], items: PROPOSED_PROBLEM_SCHEMA },
+    addProblems: { type: 'array', items: PROPOSED_PROBLEM_SCHEMA },
     updateProblems: {
-      type: ['array', 'null'],
+      type: 'array',
       items: {
         type: 'object',
         additionalProperties: false,
@@ -145,19 +165,18 @@ export const FREEFORM_ACTIONS_JSON_SCHEMA: Record<string, unknown> = {
           'appendNotes',
         ],
         properties: {
-          leetcodeNumber: { type: ['integer', 'null'] },
-          title: { type: ['string', 'null'] },
-          url: { type: ['string', 'null'] },
-          difficulty: { type: ['string', 'null'], enum: ['Easy', 'Medium', 'Hard', null] },
-          addTopics: { type: ['array', 'null'], items: { type: 'string' } },
-          addCompanies: { type: ['array', 'null'], items: { type: 'string' } },
-          solved: { type: ['boolean', 'null'] },
-          revise: { type: ['boolean', 'null'] },
-          appendNotes: { type: ['string', 'null'] },
+          leetcodeNumber: { type: 'integer' },
+          title: { type: 'string' },
+          url: { type: 'string' },
+          difficulty: { type: 'string', enum: ['Easy', 'Medium', 'Hard', 'unchanged'] },
+          addTopics: { type: 'array', items: { type: 'string' } },
+          addCompanies: { type: 'array', items: { type: 'string' } },
+          solved: { type: 'string', enum: ['true', 'false', 'unchanged'] },
+          revise: { type: 'string', enum: ['true', 'false', 'unchanged'] },
+          appendNotes: { type: 'string' },
         },
       },
     },
-    createStudyPlan: { anyOf: [STUDY_PLAN_JSON_SCHEMA, { type: 'null' }] },
   },
 };
 
@@ -198,23 +217,26 @@ function reconcileProblem(
   tracking: Tracking,
   now: string,
   onlyUnsolved: boolean,
-): { id: string | null; skippedSolved: boolean } {
+): { id?: string; skippedSolved: boolean } {
   const title = trimOrUndefined(item?.title);
   const url = trimOrUndefined(item?.url);
-  if (!title || !url) return { id: null, skippedSolved: false };
+  if (!title || !url || !isValidLeetCodeNumber(item.leetcodeNumber) || !isValidDifficulty(item.difficulty)) {
+    return { skippedSolved: false };
+  }
 
-  const lcNum = isValidLeetCodeNumber(item.leetcodeNumber) ? item.leetcodeNumber : undefined;
-  const diff = isValidDifficulty(item.difficulty) ? item.difficulty : undefined;
   const topics = Array.isArray(item.topics) ? item.topics : [];
   const companies = Array.isArray(item.companies) ? item.companies : [];
 
-  const candidateId = deterministicUuid(canonicalProblemKey({ leetcodeNumber: lcNum, title, url }));
+  const candidateId = deterministicUuid(
+    canonicalProblemKey({ leetcodeNumber: item.leetcodeNumber, title, url }),
+  );
   const existing =
-    findExistingProblem(problems, { leetcodeNumber: lcNum, title, url }) ?? problems[candidateId];
+    findExistingProblem(problems, { leetcodeNumber: item.leetcodeNumber, title, url }) ??
+    problems[candidateId];
 
   if (existing) {
     if (onlyUnsolved && existing.solved) {
-      return { id: null, skippedSolved: true };
+      return { skippedSolved: true };
     }
     let changed = false;
     const next: Problem = { ...existing };
@@ -227,14 +249,6 @@ function reconcileProblem(
     }
     if (!listsEqual(existing.topics, mergedTopics)) {
       next.topics = mergedTopics;
-      changed = true;
-    }
-    if (existing.leetcodeNumber === undefined && lcNum !== undefined) {
-      next.leetcodeNumber = lcNum;
-      changed = true;
-    }
-    if (existing.difficulty === undefined && diff !== undefined) {
-      next.difficulty = diff;
       changed = true;
     }
     if (changed) {
@@ -250,8 +264,10 @@ function reconcileProblem(
 
   const created: Problem = {
     id: candidateId,
+    leetcodeNumber: item.leetcodeNumber,
     title,
     url,
+    difficulty: item.difficulty,
     topics: mergeStrings(topics),
     companies: mergeStrings(companies),
     solved: false,
@@ -259,8 +275,6 @@ function reconcileProblem(
     notes: '',
     updatedAt: now,
   };
-  if (lcNum !== undefined) created.leetcodeNumber = lcNum;
-  if (diff !== undefined) created.difficulty = diff;
   problems[candidateId] = created;
   addUnique(tracking.createdProblemIds, candidateId);
   return { id: candidateId, skippedSolved: false };
@@ -300,30 +314,11 @@ export async function applyStudyPlanProposal(
     return { ...tracking, resolvedProblemIds, skippedSolvedCount };
   });
 
-  const otherItems: StudyPlanItemInput[] = [];
-  if (Array.isArray(proposal.otherItems)) {
-    for (const item of proposal.otherItems) {
-      const itemTitle = trimOrUndefined(item?.title);
-      if (!itemTitle) continue;
-      const entry: StudyPlanItemInput = {
-        id: deterministicUuid(
-          `plan-item:${title.toLowerCase()}:${itemTitle.toLowerCase()}:${otherItems.length}`,
-        ),
-        title: itemTitle,
-        done: false,
-      };
-      const category = trimOrUndefined(item.category);
-      const url = trimOrUndefined(item.url);
-      const notes = trimOrUndefined(item.notes);
-      if (category) entry.category = category;
-      if (url) entry.url = url;
-      if (notes) entry.notes = notes;
-      otherItems.push(entry);
-    }
-  }
-
+  const agentChecklist = Array.isArray(proposal.agentChecklist)
+    ? mergeStrings(proposal.agentChecklist)
+    : [];
   const dueDate =
-    trimOrUndefined(proposal.dueDate) ?? trimOrUndefined(fallbackDueDate) ?? null;
+    trimOrUndefined(proposal.dueDate) ?? trimOrUndefined(fallbackDueDate) ?? defaultDueDate();
 
   const studyPlan = await store.createStudyPlan({
     title,
@@ -333,7 +328,7 @@ export async function applyStudyPlanProposal(
     searchQueries,
     dueDate,
     problemIds: batch.resolvedProblemIds,
-    otherItems,
+    agentChecklist,
   });
 
   const problemStats = [
@@ -344,9 +339,9 @@ export async function applyStudyPlanProposal(
   if (batch.skippedSolvedCount > 0) {
     problemStats.push(`filtered out ${batch.skippedSolvedCount} already solved`);
   }
-  const otherSuffix =
-    otherItems.length > 0 ? ` and ${otherItems.length} non-LeetCode prep items` : '';
-  const summary = `Created study plan "${studyPlan.title}" with ${batch.resolvedProblemIds.length} problems (${problemStats.join(', ')})${otherSuffix}.`;
+  const checklistSuffix =
+    agentChecklist.length > 0 ? ` and ${agentChecklist.length} checklist items` : '';
+  const summary = `Created study plan "${studyPlan.title}" with ${batch.resolvedProblemIds.length} problems (${problemStats.join(', ')})${checklistSuffix}.`;
 
   const result: ApplyProposalResult = {
     summary,
@@ -413,15 +408,25 @@ export async function applyFreeformActionsProposal(
             rowChanged = true;
           }
         }
-        if (typeof upd.solved === 'boolean' && upd.solved !== existing.solved) {
-          next.solved = upd.solved;
-          rowChanged = true;
+        if (upd.solved === 'true' || upd.solved === 'false') {
+          const nextSolved = upd.solved === 'true';
+          if (nextSolved !== existing.solved) {
+            next.solved = nextSolved;
+            rowChanged = true;
+          }
         }
-        if (typeof upd.revise === 'boolean' && upd.revise !== existing.revise) {
-          next.revise = upd.revise;
-          rowChanged = true;
+        if (upd.revise === 'true' || upd.revise === 'false') {
+          const nextRevise = upd.revise === 'true';
+          if (nextRevise !== existing.revise) {
+            next.revise = nextRevise;
+            rowChanged = true;
+          }
         }
-        if (isValidDifficulty(upd.difficulty) && upd.difficulty !== existing.difficulty) {
+        if (
+          upd.difficulty !== 'unchanged' &&
+          isValidDifficulty(upd.difficulty) &&
+          upd.difficulty !== existing.difficulty
+        ) {
           next.difficulty = upd.difficulty;
           rowChanged = true;
         }
@@ -443,30 +448,13 @@ export async function applyFreeformActionsProposal(
     return { ...tracking, updatedProblemIds };
   });
 
-  let studyPlanId: string | undefined;
-  let studyPlanTitle: string | undefined;
-  let planResearchSummary: string | undefined;
-
-  if (proposal.createStudyPlan && typeof proposal.createStudyPlan === 'object') {
-    const planRes = await applyStudyPlanProposal(store, proposal.createStudyPlan, undefined, searchQueries);
-    for (const id of planRes.createdProblemIds) addUnique(batch.createdProblemIds, id);
-    for (const id of planRes.reusedProblemIds) {
-      if (!batch.createdProblemIds.includes(id)) addUnique(batch.reusedProblemIds, id);
-    }
-    for (const id of planRes.solvedBeforeProblemIds) addUnique(batch.solvedBeforeProblemIds, id);
-    studyPlanId = planRes.studyPlanId;
-    studyPlanTitle = planRes.studyPlanTitle;
-    planResearchSummary = planRes.researchSummary;
-  }
-
-  const researchSummary = trimOrUndefined(proposal.researchSummary) ?? planResearchSummary;
+  const researchSummary = trimOrUndefined(proposal.researchSummary);
   const cleanedQueries = Array.isArray(searchQueries) ? mergeStrings(searchQueries) : [];
 
   const stats: string[] = [];
   if (batch.createdProblemIds.length) stats.push(`${batch.createdProblemIds.length} new`);
   if (batch.reusedProblemIds.length) stats.push(`${batch.reusedProblemIds.length} reused`);
   if (batch.updatedProblemIds.length) stats.push(`${batch.updatedProblemIds.length} updated`);
-  if (studyPlanTitle) stats.push(`created plan "${studyPlanTitle}"`);
 
   const summary =
     trimOrUndefined(proposal.summary) ??
@@ -476,8 +464,6 @@ export async function applyFreeformActionsProposal(
     summary,
     ...batch,
   };
-  if (studyPlanId) result.studyPlanId = studyPlanId;
-  if (studyPlanTitle) result.studyPlanTitle = studyPlanTitle;
   if (researchSummary) result.researchSummary = researchSummary;
   if (cleanedQueries.length > 0) result.searchQueries = cleanedQueries;
   return result;

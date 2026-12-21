@@ -49,14 +49,9 @@ One file per study plan. The filename **must** match the `id` field (`<id>.json`
   "problemIds": [
     "550e8400-e29b-41d4-a716-446655440000"
   ],
-  "otherItems": [
-    {
-      "id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-      "title": "Prepare 5 STAR behavioral stories",
-      "category": "Behavioral",
-      "notes": "Focus on ownership, conflict resolution, and debugging under pressure.",
-      "done": false
-    }
+  "agentChecklist": [
+    "Prepare 5 STAR behavioral stories focused on ownership and debugging",
+    "Review system design basics — https://github.com/donnemartin/system-design-primer"
   ],
   "updatedAt": "2026-12-16T22:00:00.000Z"
 }
@@ -83,19 +78,20 @@ When the user tells you about a target company, role, job description, or interv
    - For each recommended problem not yet in `data/problems.json`, generate a new valid UUID v4 (e.g. via `node -e "console.log(crypto.randomUUID())"`), add it to `data/problems.json` with `solved: false`, `revise: false`, accurate `leetcodeNumber`, `title`, `url`, `difficulty`, `topics`, `companies`, and `updatedAt`.
 5. **Create `data/study-plans/<plan-uuid>.json`:**
    - Generate a new UUID v4 for the study plan `id` and write `data/study-plans/<id>.json`.
-   - Fill in `title`, `targetCompany`, `why` (clear rationale + focus areas), `dueDate` (`YYYY-MM-DD` or `null`), and `problemIds` (referencing the UUIDs from `data/problems.json`).
-   - Add relevant non-LeetCode prep to `otherItems` (e.g. System Design, OOD, SQL, CS fundamentals, Behavioral stories, company research), giving each item its own UUID v4 and `done: false`.
+   - Fill in `title`, `targetCompany`, `why` (clear rationale + focus areas), `dueDate` (`YYYY-MM-DD`, defaulting to 7 days from today—never `null`), and `problemIds` (referencing the UUIDs from `data/problems.json`).
+   - Add supplementary prep strings (optionally including reference URLs) to `agentChecklist`.
 6. **Report back clearly:**
    Summarize the study plan for the user, calling out:
    - Which linked problems are already **Solved before** vs. **New/Unsolved**
-   - Any non-LeetCode prep items added
+   - Any supplementary `agentChecklist` items added
    - A quick reminder to click **↻ Reload** in the app if it's currently open.
 
 ---
 
 ## Rules & Invariants
 
-- **Always use valid UUID v4 strings** for `Problem.id`, `StudyPlan.id`, and `StudyPlanItem.id`. The server validates UUID format on all `:id` routes.
+- **Always use valid UUID v4 strings** for `Problem.id` and `StudyPlan.id`. The server validates UUID format on all `:id` routes.
+- **Required fields (never `null`):** Every `Problem` must include a positive integer `leetcodeNumber` and `difficulty` (`Easy`, `Medium`, or `Hard`); every `StudyPlan` must include a `dueDate` (`YYYY-MM-DD`).
 - **Keep `data/problems.json` as the single source of truth** — never duplicate problem objects inside study plan files; store only `problemIds`.
 - **Keep JSON formatted with 2-space indentation** and a trailing newline so git diffs stay clean.
 - **Check `shared/types.ts`** if you ever need to verify the exact TypeScript interfaces.

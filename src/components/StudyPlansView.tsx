@@ -89,8 +89,7 @@ export function StudyPlansView({
       ) : (
         <div className="plans-grid">
           {plans.map((plan) => {
-            const { existingProblemCount, total, done, pct } =
-              computePlanProgress(plan, problems);
+            const { total, solved, pct } = computePlanProgress(plan, problems);
 
             return (
               <div
@@ -110,15 +109,9 @@ export function StudyPlansView({
                 <div style={{ marginTop: 'auto' }}>
                   <div className="muted plan-card-meta">
                     <span>
-                      {done}/{total} done ({existingProblemCount} LC
-                      {plan.otherItems.length > 0
-                        ? ` · ${plan.otherItems.length} other`
-                        : ''}
-                      )
+                      {solved}/{total} LC solved
                     </span>
-                    <span>
-                      {plan.dueDate ? `Due ${plan.dueDate}` : 'No due date'}
-                    </span>
+                    <span>Due {plan.dueDate}</span>
                   </div>
                   <div className="progress-bar">
                     <div

@@ -33,9 +33,6 @@ export function StudyPlanDetail({
 }: StudyPlanDetailProps) {
   const [editingMeta, setEditingMeta] = useState(false);
   const [selectedProblemId, setSelectedProblemId] = useState('');
-  const [itemTitle, setItemTitle] = useState('');
-  const [itemCategory, setItemCategory] = useState('');
-  const [itemUrl, setItemUrl] = useState('');
 
   const availableProblems = useMemo(() => {
     const existing = new Set(plan.problemIds);
@@ -49,14 +46,7 @@ export function StudyPlanDetail({
     problem: problems[id],
   }));
 
-  const {
-    existingProblemCount,
-    solvedProblems,
-    doneOther,
-    total: totalCount,
-    done: doneCount,
-    pct,
-  } = computePlanProgress(plan, problems);
+  const { total, solved, pct } = computePlanProgress(plan, problems);
 
   async function handleAddProblem(e: FormEvent) {
     e.preventDefault();
@@ -64,51 +54,6 @@ export function StudyPlanDetail({
     try {
       await onUpdatePlan(plan.id, { addProblemId: selectedProblemId });
       setSelectedProblemId('');
-    } catch {
-      // error is shown in the top-level banner
-    }
-  }
-
-  async function handleAddOtherItem(e: FormEvent) {
-    e.preventDefault();
-    if (!itemTitle.trim()) return;
-    try {
-      await onUpdatePlan(plan.id, {
-        otherItems: [
-          ...plan.otherItems,
-          {
-            title: itemTitle.trim(),
-            category: itemCategory.trim() || undefined,
-            url: itemUrl.trim() || undefined,
-            done: false,
-          },
-        ],
-      });
-      setItemTitle('');
-      setItemCategory('');
-      setItemUrl('');
-    } catch {
-      // error is shown in the top-level banner
-    }
-  }
-
-  async function handleToggleOtherItem(itemId: string) {
-    try {
-      await onUpdatePlan(plan.id, {
-        otherItems: plan.otherItems.map((item) =>
-          item.id === itemId ? { ...item, done: !item.done } : item,
-        ),
-      });
-    } catch {
-      // error is shown in the top-level banner
-    }
-  }
-
-  async function handleDeleteOtherItem(itemId: string) {
-    try {
-      await onUpdatePlan(plan.id, {
-        otherItems: plan.otherItems.filter((item) => item.id !== itemId),
-      });
     } catch {
       // error is shown in the top-level banner
     }
@@ -149,12 +94,10 @@ export function StudyPlanDetail({
             {plan.targetCompany && (
               <span className="badge">{plan.targetCompany}</span>
             )}
-            {plan.dueDate && (
-              <span className="badge">Due {plan.dueDate}</span>
-            )}
+            <span className="badge">Due {plan.dueDate}</span>
           </div>
           <div className="muted" style={{ marginTop: 6, fontSize: 13 }}>
-            {doneCount} of {totalCount} completed ({pct}%)
+            {solved} of {total} solved ({pct}%)
           </div>
         </div>
 
@@ -208,7 +151,7 @@ export function StudyPlanDetail({
 
       <div className="card plan-section">
         <h3>
-          LeetCode Problems ({solvedProblems}/{existingProblemCount} solved)
+          LeetCode Problems ({solved}/{total} solved)
         </h3>
 
         {linkedProblems.length === 0 ? (
@@ -259,21 +202,17 @@ export function StudyPlanDetail({
                       target="_blank"
                       rel="noreferrer"
                     >
-                      {problem.leetcodeNumber !== undefined && (
-                        <span className="lc-num">
-                          LC #{problem.leetcodeNumber}
-                        </span>
-                      )}
+                      <span className="lc-num">
+                        LC #{problem.leetcodeNumber}
+                      </span>
                       {problem.title}
                     </a>
                     {problem.solved && (
                       <span className="badge badge-solved">Solved before</span>
                     )}
-                    {problem.difficulty && (
-                      <span className={difficultyClass(problem.difficulty)}>
-                        {problem.difficulty}
-                      </span>
-                    )}
+                    <span className={difficultyClass(problem.difficulty)}>
+                      {problem.difficulty}
+                    </span>
                   </div>
 
                   <div
@@ -331,8 +270,7 @@ export function StudyPlanDetail({
             </option>
             {availableProblems.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.leetcodeNumber !== undefined ? `LC #${p.leetcodeNumber} ` : ''}
-                {p.title}
+                LC #{p.leetcodeNumber} {p.title}
                 {p.solved ? ' (Solved before)' : ''}
               </option>
             ))}
@@ -343,89 +281,14 @@ export function StudyPlanDetail({
         </form>
       </div>
 
-      <div className="card plan-section">
-        <h3>
-          Other Prep Items ({doneOther}/{plan.otherItems.length} done)
-        </h3>
-
-        {plan.otherItems.length === 0 ? (
-          <p className="muted" style={{ margin: '0 0 8px' }}>
-            Add non-LeetCode prep like system design, OOD, behavioral stories, or
-            reading links.
-          </p>
-        ) : (
-          <div>
-            {plan.otherItems.map((item) => (
-              <div key={item.id} className="plan-problem-row">
-                <div className="plan-problem-left">
-                  <input
-                    type="checkbox"
-                    className="checkbox"
-                    checked={item.done}
-                    onChange={() => handleToggleOtherItem(item.id)}
-                  />
-                  {item.url ? (
-                    <a
-                      className="problem-link"
-                      href={item.url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {item.title}
-                    </a>
-                  ) : (
-                    <span style={{ fontWeight: 500 }}>{item.title}</span>
-                  )}
-                  {item.category && (
-                    <span className="badge">{item.category}</span>
-                  )}
-                  {item.notes && (
-                    <span className="muted" style={{ fontSize: 12 }}>
-                      — {item.notes}
-                    </span>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm btn-danger"
-                  onClick={() => handleDeleteOtherItem(item.id)}
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <form className="inline-add" onSubmit={handleAddOtherItem}>
-          <input
-            className="input"
-            style={{ flex: 2, minWidth: 180 }}
-            placeholder="Prep item title (e.g. Design a URL shortener)"
-            value={itemTitle}
-            onChange={(e) => setItemTitle(e.target.value)}
+      {plan.agentChecklist.length > 0 && (
+        <div className="card plan-section">
+          <h3>Agent Checklist</h3>
+          <MarkdownView
+            text={plan.agentChecklist.map((item) => `- ${item}`).join('\n')}
           />
-          <input
-            className="input"
-            style={{ flex: 1, minWidth: 120 }}
-            placeholder="Category (optional)"
-            value={itemCategory}
-            onChange={(e) => setItemCategory(e.target.value)}
-          />
-          <input
-            className="input"
-            style={{ flex: 1, minWidth: 160 }}
-            type="url"
-            placeholder="Link (optional)"
-            value={itemUrl}
-            onChange={(e) => setItemUrl(e.target.value)}
-          />
-          <button type="submit" className="btn" disabled={!itemTitle.trim()}>
-            Add Item
-          </button>
-        </form>
-      </div>
+        </div>
+      )}
 
       {editingMeta && (
         <StudyPlanModal

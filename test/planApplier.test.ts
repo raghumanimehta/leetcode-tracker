@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Problem, ProblemsMap } from '../shared/types';
+import { defaultDueDate, type Problem, type ProblemsMap } from '../shared/types';
 import {
   applyFreeformActionsProposal,
   applyStudyPlanProposal,
@@ -12,8 +12,8 @@ import {
   FREEFORM_ACTIONS_JSON_SCHEMA,
   normalizeLeetCodeUrl,
   STUDY_PLAN_JSON_SCHEMA,
-} from './planApplier';
-import { LocalStore } from './store';
+} from '../server/planApplier';
+import { LocalStore } from '../server/store';
 
 const UUID_V5_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -51,7 +51,7 @@ describe('planApplier helpers & schemas', () => {
       }),
     ).toBe('problem:url:https://leetcode.com/problems/two-sum');
     expect(
-      canonicalProblemKey({ leetcodeNumber: null, url: '  ', title: '  Two Sum  ' }),
+      canonicalProblemKey({ leetcodeNumber: 0, url: '  ', title: '  Two Sum  ' }),
     ).toBe('problem:title:two sum');
   });
 
@@ -61,6 +61,7 @@ describe('planApplier helpers & schemas', () => {
       leetcodeNumber: 1,
       title: 'Two Sum',
       url: 'https://leetcode.com/problems/two-sum/',
+      difficulty: 'Easy',
       topics: [],
       companies: [],
       solved: true,
@@ -70,8 +71,10 @@ describe('planApplier helpers & schemas', () => {
     };
     const p2: Problem = {
       id: '22222222-2222-4222-8222-222222222222',
+      leetcodeNumber: 146,
       title: 'LRU Cache',
       url: 'https://leetcode.com/problems/lru-cache/',
+      difficulty: 'Medium',
       topics: [],
       companies: [],
       solved: false,
@@ -87,10 +90,17 @@ describe('planApplier helpers & schemas', () => {
     expect(findExistingProblem(map, { leetcodeNumber: 999, url: 'https://none.com', title: 'None' })).toBeUndefined();
   });
 
-  it('exports OpenAI/Codex strict JSON schemas (additionalProperties: false, all properties required)', () => {
-    const assertStrictSchema = (node: unknown, pathLabel = 'root'): void => {
+  it('exports strict zero-null OpenAI/Codex JSON schemas and excludes createStudyPlan from freeform', () => {
+    const assertStrictNonNullSchema = (node: unknown, pathLabel = 'root'): void => {
       if (!node || typeof node !== 'object') return;
       const schema = node as Record<string, unknown>;
+      expect(schema.type, `${pathLabel}.type`).not.toBe('null');
+      if (Array.isArray(schema.type)) {
+        expect(schema.type, `${pathLabel}.type`).not.toContain('null');
+      }
+      if (Array.isArray(schema.enum)) {
+        expect(schema.enum, `${pathLabel}.enum`).not.toContain(null);
+      }
       if (schema.type === 'object') {
         expect(schema.additionalProperties, `${pathLabel}.additionalProperties`).toBe(false);
         const props = (schema.properties ?? {}) as Record<string, unknown>;
@@ -98,17 +108,23 @@ describe('planApplier helpers & schemas', () => {
         expect(schema.required, `${pathLabel}.required`).toEqual(expect.arrayContaining(propKeys));
         expect((schema.required as unknown[]).length, `${pathLabel}.required.length`).toBe(propKeys.length);
         for (const [k, v] of Object.entries(props)) {
-          assertStrictSchema(v, `${pathLabel}.${k}`);
+          assertStrictNonNullSchema(v, `${pathLabel}.${k}`);
         }
       }
-      if (schema.items) assertStrictSchema(schema.items, `${pathLabel}[]`);
+      if (schema.items) assertStrictNonNullSchema(schema.items, `${pathLabel}[]`);
       if (Array.isArray(schema.anyOf)) {
-        schema.anyOf.forEach((branch, i) => assertStrictSchema(branch, `${pathLabel}.anyOf[${i}]`));
+        schema.anyOf.forEach((branch, i) => assertStrictNonNullSchema(branch, `${pathLabel}.anyOf[${i}]`));
       }
     };
 
-    assertStrictSchema(STUDY_PLAN_JSON_SCHEMA, 'STUDY_PLAN_JSON_SCHEMA');
-    assertStrictSchema(FREEFORM_ACTIONS_JSON_SCHEMA, 'FREEFORM_ACTIONS_JSON_SCHEMA');
+    assertStrictNonNullSchema(STUDY_PLAN_JSON_SCHEMA, 'STUDY_PLAN_JSON_SCHEMA');
+    assertStrictNonNullSchema(FREEFORM_ACTIONS_JSON_SCHEMA, 'FREEFORM_ACTIONS_JSON_SCHEMA');
+    expect(Object.keys(FREEFORM_ACTIONS_JSON_SCHEMA.properties as Record<string, unknown>)).not.toContain(
+      'createStudyPlan',
+    );
+    expect(Object.keys(STUDY_PLAN_JSON_SCHEMA.properties as Record<string, unknown>)).toContain(
+      'agentChecklist',
+    );
   });
 });
 
@@ -125,7 +141,7 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  it('creates new problems with deterministic UUIDs, empty notes, no forced targetCompany, and creates plan', async () => {
+  it('creates new problems with deterministic UUIDs, empty notes, and creates plan with agentChecklist', async () => {
     const res = await applyStudyPlanProposal(
       store,
       {
@@ -142,25 +158,25 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
             difficulty: 'Medium',
             topics: ['Design'],
             companies: ['Meta'],
-            notes: 'Should be ignored',
           },
           {
-            title: 'Header Parser',
-            url: 'https://example.com/header-parser/',
+            leetcodeNumber: 2483,
+            title: 'Minimum Penalty for a Shop',
+            url: 'https://leetcode.com/problems/minimum-penalty-for-a-shop/',
             difficulty: 'Medium',
             topics: ['String'],
             companies: [],
           },
         ],
-        otherItems: [{ title: 'API integration practice', category: 'Practical' }],
+        agentChecklist: ['API integration practice — https://stripe.com/docs'],
       },
       undefined,
       ['Stripe SWE interview'],
     );
 
     const lruId = deterministicUuid('problem:lc:146');
-    const customId = deterministicUuid('problem:url:https://example.com/header-parser');
-    expect(res.createdProblemIds).toEqual([lruId, customId]);
+    const penaltyId = deterministicUuid('problem:lc:2483');
+    expect(res.createdProblemIds).toEqual([lruId, penaltyId]);
     expect(res.reusedProblemIds).toEqual([]);
 
     const problems = await store.getProblems();
@@ -171,21 +187,21 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
       notes: '',
       companies: ['Meta'],
     });
-    expect(problems[customId].companies).toEqual([]);
+    expect(problems[penaltyId].companies).toEqual([]);
 
     const plan = await store.getStudyPlan(res.studyPlanId!);
     expect(plan).toMatchObject({
       title: 'Stripe Sprint',
       targetCompany: 'Stripe',
       dueDate: '2027-05-15',
-      problemIds: [lruId, customId],
+      problemIds: [lruId, penaltyId],
+      agentChecklist: ['API integration practice — https://stripe.com/docs'],
       researchSummary: 'Researched Stripe rounds.',
       searchQueries: ['Stripe SWE interview'],
     });
-    expect(plan.otherItems[0]).toMatchObject({ title: 'API integration practice', done: false });
   });
 
-  it('reuses existing problems by number/URL/title without overwriting solved/revise/notes or stamping targetCompany', async () => {
+  it('reuses existing problems by number/URL/title without overwriting solved/revise/notes', async () => {
     const byNum = await store.createProblem({
       leetcodeNumber: 1,
       title: 'Two Sum',
@@ -198,8 +214,10 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
       notes: 'Keep original notes',
     });
     const byUrl = await store.createProblem({
+      leetcodeNumber: 146,
       title: 'Legacy LRU',
       url: 'https://leetcode.com/problems/lru-cache/',
+      difficulty: 'Medium',
       topics: ['Design'],
       companies: ['Amazon'],
       solved: false,
@@ -207,8 +225,10 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
       notes: 'Review pointers',
     });
     const byTitle = await store.createProblem({
+      leetcodeNumber: 127,
       title: 'Word Ladder',
       url: 'https://example.com/custom-word-ladder',
+      difficulty: 'Hard',
       topics: ['BFS'],
       companies: ['Uber'],
       solved: true,
@@ -219,23 +239,30 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
       title: 'Google Prep',
       targetCompany: 'Google',
       why: 'Classics',
+      researchSummary: '',
+      dueDate: '',
       problems: [
         {
           leetcodeNumber: 1,
           title: 'Two Sum Renamed',
           url: 'https://leetcode.com/problems/two-sum/',
+          difficulty: 'Easy',
           topics: ['Hash Table', 'Array'],
           companies: ['Apple'],
-          notes: 'IGNORE',
         },
         {
+          leetcodeNumber: 9999,
           title: 'LRU Cache',
           url: 'HTTPS://leetcode.com/problems/lru-cache?tab=1',
+          difficulty: 'Medium',
           topics: ['Linked List'],
+          companies: [],
         },
         {
+          leetcodeNumber: 9998,
           title: '  word ladder ',
           url: 'https://leetcode.com/problems/word-ladder/',
+          difficulty: 'Hard',
           topics: ['Graph'],
           companies: ['Google'],
         },
@@ -245,9 +272,10 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
           url: 'https://leetcode.com/problems/number-of-islands/',
           difficulty: 'Medium',
           topics: ['BFS'],
+          companies: [],
         },
       ],
-      otherItems: [],
+      agentChecklist: [],
     });
 
     const newId = deterministicUuid('problem:lc:200');
@@ -267,27 +295,63 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
     expect(problems[byTitle.id].companies).toEqual(['Uber', 'Google']);
   });
 
-  it('deduplicates duplicates within one proposal, handles fallbackDueDate, and rejects empty title', async () => {
-    const res = await applyStudyPlanProposal(
+  it('deduplicates duplicates within one proposal, defaults empty dueDate to +7 days, and rejects empty title', async () => {
+    const withFallback = await applyStudyPlanProposal(
       store,
       {
         title: 'Dedup Plan',
+        targetCompany: '',
         why: 'Test',
-        dueDate: null,
+        researchSummary: '',
+        dueDate: '',
         problems: [
-          { leetcodeNumber: 200, title: 'Number of Islands', url: 'https://leetcode.com/problems/number-of-islands/' },
-          { leetcodeNumber: 200, title: 'Number of Islands', url: 'https://leetcode.com/problems/number-of-islands/' },
+          {
+            leetcodeNumber: 200,
+            title: 'Number of Islands',
+            url: 'https://leetcode.com/problems/number-of-islands/',
+            difficulty: 'Medium',
+            topics: [],
+            companies: [],
+          },
+          {
+            leetcodeNumber: 200,
+            title: 'Number of Islands',
+            url: 'https://leetcode.com/problems/number-of-islands/',
+            difficulty: 'Medium',
+            topics: [],
+            companies: [],
+          },
         ],
-        otherItems: [],
+        agentChecklist: [],
       },
       '2027-09-01',
     );
-    const plan = await store.getStudyPlan(res.studyPlanId!);
-    expect(plan.problemIds).toEqual([deterministicUuid('problem:lc:200')]);
-    expect(plan.dueDate).toBe('2027-09-01');
+    const planWithFallback = await store.getStudyPlan(withFallback.studyPlanId!);
+    expect(planWithFallback.problemIds).toEqual([deterministicUuid('problem:lc:200')]);
+    expect(planWithFallback.dueDate).toBe('2027-09-01');
+
+    const withDefault = await applyStudyPlanProposal(store, {
+      title: 'Default Date Plan',
+      targetCompany: '',
+      why: 'Test',
+      researchSummary: '',
+      dueDate: '',
+      problems: [],
+      agentChecklist: [],
+    });
+    const planWithDefault = await store.getStudyPlan(withDefault.studyPlanId!);
+    expect(planWithDefault.dueDate).toBe(defaultDueDate());
 
     await expect(
-      applyStudyPlanProposal(store, { title: '   ', why: '', problems: [], otherItems: [] }),
+      applyStudyPlanProposal(store, {
+        title: '   ',
+        targetCompany: '',
+        why: '',
+        researchSummary: '',
+        dueDate: '',
+        problems: [],
+        agentChecklist: [],
+      }),
     ).rejects.toMatchObject({ statusCode: 400 });
   });
 
@@ -296,12 +360,14 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
       leetcodeNumber: 1,
       title: 'Two Sum',
       url: 'https://leetcode.com/problems/two-sum/',
+      difficulty: 'Easy',
       solved: true,
     });
     const unsolved = await store.createProblem({
       leetcodeNumber: 146,
       title: 'LRU Cache',
       url: 'https://leetcode.com/problems/lru-cache/',
+      difficulty: 'Medium',
       solved: false,
     });
 
@@ -309,13 +375,16 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
       store,
       {
         title: 'Unsolved Only',
+        targetCompany: '',
         why: 'Fresh practice',
+        researchSummary: '',
+        dueDate: '',
         problems: [
-          { leetcodeNumber: 1, title: 'Two Sum', url: 'https://leetcode.com/problems/two-sum/' },
-          { leetcodeNumber: 146, title: 'LRU Cache', url: 'https://leetcode.com/problems/lru-cache/' },
-          { leetcodeNumber: 200, title: 'Number of Islands', url: 'https://leetcode.com/problems/number-of-islands/' },
+          { leetcodeNumber: 1, title: 'Two Sum', url: 'https://leetcode.com/problems/two-sum/', difficulty: 'Easy', topics: [], companies: [] },
+          { leetcodeNumber: 146, title: 'LRU Cache', url: 'https://leetcode.com/problems/lru-cache/', difficulty: 'Medium', topics: [], companies: [] },
+          { leetcodeNumber: 200, title: 'Number of Islands', url: 'https://leetcode.com/problems/number-of-islands/', difficulty: 'Medium', topics: [], companies: [] },
         ],
-        otherItems: [],
+        agentChecklist: [],
       },
       undefined,
       undefined,
@@ -328,48 +397,44 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
     expect(res.summary).toContain('filtered out 1 already solved');
   });
 
-  it('protects edited problems on deterministic UUID collision and handles freeform actions safely', async () => {
-    const detId = deterministicUuid('problem:lc:146');
-    await store.createProblem({
-      id: detId,
+  it('handles freeform problem additions and tri-state unchanged updates cleanly', async () => {
+    const existing = await store.createProblem({
       leetcodeNumber: 146,
       title: 'LRU Cache',
       url: 'https://leetcode.com/problems/lru-cache/',
       difficulty: 'Medium',
+      topics: ['Design'],
+      companies: ['Amazon'],
       solved: true,
+      revise: false,
       notes: 'Original O(1) note',
     });
-    await store.updateProblem(detId, {
-      leetcodeNumber: null,
-      title: 'Custom Cache',
-      url: 'https://example.com/custom-cache',
-    });
-
-    const planRes = await applyStudyPlanProposal(store, {
-      title: 'Collision Guard',
-      why: 'Preserve user edits',
-      problems: [
-        { leetcodeNumber: 146, title: 'LRU Cache', url: 'https://leetcode.com/problems/lru-cache/' },
-      ],
-      otherItems: [],
-    });
-    expect(planRes.reusedProblemIds).toEqual([detId]);
-    expect(planRes.createdProblemIds).toEqual([]);
 
     const freeRes = await applyFreeformActionsProposal(
       store,
       {
         summary: 'Enriched cache & added Merge Intervals',
+        researchSummary: 'Quick update.',
         addProblems: [
-          { leetcodeNumber: 56, title: 'Merge Intervals', url: 'https://leetcode.com/problems/merge-intervals/', difficulty: 'Medium' },
+          {
+            leetcodeNumber: 56,
+            title: 'Merge Intervals',
+            url: 'https://leetcode.com/problems/merge-intervals/',
+            difficulty: 'Medium',
+            topics: ['Sorting'],
+            companies: ['Google'],
+          },
         ],
         updateProblems: [
           {
             leetcodeNumber: 146,
-            difficulty: null,
+            title: '',
+            url: '',
+            difficulty: 'unchanged',
             addTopics: ['Hash Table'],
             addCompanies: ['Google'],
-            revise: true,
+            solved: 'unchanged',
+            revise: 'true',
             appendNotes: 'Revisit edge cases',
           },
         ],
@@ -378,79 +443,37 @@ describe('applyStudyPlanProposal & applyFreeformActionsProposal', () => {
     );
 
     expect(freeRes.createdProblemIds).toEqual([deterministicUuid('problem:lc:56')]);
-    expect(freeRes.updatedProblemIds).toEqual([detId]);
+    expect(freeRes.updatedProblemIds).toEqual([existing.id]);
     expect(freeRes.searchQueries).toEqual(['interval problems']);
 
     const problems = await store.getProblems();
-    expect(problems[detId]).toMatchObject({
+    expect(problems[existing.id]).toMatchObject({
       solved: true,
       revise: true,
       difficulty: 'Medium',
-    });
-    expect(problems[detId].notes).toBe('Original O(1) note\nRevisit edge cases');
-  });
-
-  it('handles explicit null values across all nullable schema fields cleanly', async () => {
-    const existing = await store.createProblem({
-      leetcodeNumber: 1,
-      title: 'Two Sum',
-      url: 'https://leetcode.com/problems/two-sum/',
-      difficulty: 'Easy',
-      topics: ['Array'],
-      companies: ['Google'],
-      solved: true,
-      revise: false,
-      notes: 'Keep me',
+      topics: ['Design', 'Hash Table'],
+      companies: ['Amazon', 'Google'],
+      notes: 'Original O(1) note\nRevisit edge cases',
     });
 
-    const planRes = await applyStudyPlanProposal(store, {
-      title: 'Nullable Plan',
-      targetCompany: null,
-      why: 'Test nulls',
-      researchSummary: null,
-      dueDate: null,
-      problems: [
-        {
-          leetcodeNumber: 217,
-          title: 'Contains Duplicate',
-          url: 'https://leetcode.com/problems/contains-duplicate/',
-          difficulty: null,
-          topics: null,
-          companies: null,
-        },
-      ],
-      otherItems: [{ title: 'Mock Interview', url: null, category: null, notes: null }],
-    });
-    const plan = await store.getStudyPlan(planRes.studyPlanId!);
-    expect(plan.targetCompany).toBe('');
-    expect(plan.dueDate).toBeNull();
-    expect(plan.otherItems[0]).toMatchObject({ title: 'Mock Interview', done: false });
-
-    const freeRes = await applyFreeformActionsProposal(store, {
-      summary: 'No-op null update',
-      researchSummary: null,
-      addProblems: null,
+    const noopRes = await applyFreeformActionsProposal(store, {
+      summary: 'No-op unchanged update',
+      researchSummary: '',
+      addProblems: [],
       updateProblems: [
         {
-          leetcodeNumber: 1,
-          title: null,
-          url: null,
-          difficulty: null,
-          addTopics: null,
-          addCompanies: null,
-          solved: null,
-          revise: null,
-          appendNotes: null,
+          leetcodeNumber: 146,
+          title: '',
+          url: '',
+          difficulty: 'unchanged',
+          addTopics: [],
+          addCompanies: [],
+          solved: 'unchanged',
+          revise: 'unchanged',
+          appendNotes: '',
         },
       ],
-      createStudyPlan: null,
     });
-    expect(freeRes.updatedProblemIds).toEqual([]);
-    const probs = await store.getProblems();
-    expect(probs[existing.id]).toMatchObject({
-      solved: true,
-      revise: false,
-      notes: 'Keep me',
-    });
+    expect(noopRes.updatedProblemIds).toEqual([]);
   });
 });

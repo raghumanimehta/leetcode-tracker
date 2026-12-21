@@ -1,5 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import type { CreateStudyPlanInput, StudyPlan } from '../../shared/types';
+import {
+  defaultDueDate,
+  type CreateStudyPlanInput,
+  type StudyPlan,
+} from '../../shared/types';
 
 interface StudyPlanModalProps {
   initial?: StudyPlan | null;
@@ -16,7 +20,9 @@ export function StudyPlanModal({
   const [targetCompany, setTargetCompany] = useState(
     initial?.targetCompany ?? '',
   );
-  const [dueDate, setDueDate] = useState(initial?.dueDate ?? '');
+  const [dueDate, setDueDate] = useState(
+    () => initial?.dueDate ?? defaultDueDate(),
+  );
   const [why, setWhy] = useState(initial?.why ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +35,7 @@ export function StudyPlanModal({
       await onSubmit({
         title: title.trim(),
         targetCompany: targetCompany.trim(),
-        dueDate: dueDate.trim() || null,
+        dueDate: dueDate.trim(),
         why,
       });
       onClose();
@@ -90,11 +96,12 @@ export function StudyPlanModal({
             </div>
 
             <div className="field">
-              <label htmlFor="plan-due">Due Date</label>
+              <label htmlFor="plan-due">Due Date *</label>
               <input
                 id="plan-due"
                 className="input"
                 type="date"
+                required
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
               />

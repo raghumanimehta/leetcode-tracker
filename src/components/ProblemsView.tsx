@@ -59,11 +59,10 @@ export function ProblemsView({
       if (companyFilter && !p.companies.includes(companyFilter)) return false;
 
       if (!q) return true;
-      const lcNumStr =
-        p.leetcodeNumber !== undefined ? `lc #${p.leetcodeNumber}` : '';
+      const lcNumStr = `lc #${p.leetcodeNumber}`;
       return (
         p.title.toLowerCase().includes(q) ||
-        String(p.leetcodeNumber ?? '').includes(q) ||
+        String(p.leetcodeNumber).includes(q) ||
         lcNumStr.includes(q) ||
         p.topics.some((t) => t.toLowerCase().includes(q)) ||
         p.companies.some((c) => c.toLowerCase().includes(q)) ||
@@ -163,9 +162,7 @@ export function ProblemsView({
                       target="_blank"
                       rel="noreferrer"
                     >
-                      {p.leetcodeNumber !== undefined && (
-                        <span className="lc-num">LC #{p.leetcodeNumber}</span>
-                      )}
+                      <span className="lc-num">LC #{p.leetcodeNumber}</span>
                       {p.title}
                     </a>
                     {p.notes.trim() && (
@@ -175,13 +172,9 @@ export function ProblemsView({
                     )}
                   </td>
                   <td>
-                    {p.difficulty ? (
-                      <span className={difficultyClass(p.difficulty)}>
-                        {p.difficulty}
-                      </span>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
+                    <span className={difficultyClass(p.difficulty)}>
+                      {p.difficulty}
+                    </span>
                   </td>
                   <td>
                     <div className="tag-list">

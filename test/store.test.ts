@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LocalStore, StoreError } from './store';
+import { defaultDueDate } from '../shared/types';
+import { LocalStore, StoreError } from '../server/store';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,7 +28,7 @@ describe('LocalStore', () => {
     expect(plans).toEqual([]);
   });
 
-  it('creates, reads, updates, and deletes problems with UUID and leetcodeNumber', async () => {
+  it('creates, reads, updates, and deletes problems with required leetcodeNumber and difficulty', async () => {
     const created = await store.createProblem({
       leetcodeNumber: 1,
       title: 'Two Sum',
@@ -41,6 +42,7 @@ describe('LocalStore', () => {
 
     expect(created.id).toMatch(UUID_REGEX);
     expect(created.leetcodeNumber).toBe(1);
+    expect(created.difficulty).toBe('Easy');
     expect(created.topics).toEqual(['Array', 'Hash Table']);
     expect(created.solved).toBe(false);
     expect(created.revise).toBe(true);
@@ -62,7 +64,34 @@ describe('LocalStore', () => {
     expect(afterDelete[created.id]).toBeUndefined();
   });
 
-  it('stores each study plan in its own file under study-plans/ and supports updates', async () => {
+  it('rejects missing leetcodeNumber/difficulty on create and empty dueDate on update', async () => {
+    await expect(
+      store.createProblem({
+        leetcodeNumber: 0,
+        title: 'Invalid',
+        url: 'https://leetcode.com/problems/invalid/',
+        difficulty: 'Easy',
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    await expect(
+      store.createProblem({
+        leetcodeNumber: 1,
+        title: 'Invalid',
+        url: 'https://leetcode.com/problems/invalid/',
+        difficulty: 'Invalid' as 'Easy',
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    const plan = await store.createStudyPlan({ title: 'Default Due Date Plan' });
+    expect(plan.dueDate).toBe(defaultDueDate());
+
+    await expect(
+      store.updateStudyPlan(plan.id, { dueDate: '   ' }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('stores each study plan in its own file with agentChecklist and supports updates', async () => {
     const p1 = await store.createProblem({
       leetcodeNumber: 146,
       title: 'LRU Cache',
@@ -82,24 +111,18 @@ describe('LocalStore', () => {
       why: 'Focus on graphs, design, and high-frequency medium problems.',
       dueDate: '2027-01-15',
       problemIds: [p1.id],
-      otherItems: [
-        {
-          title: 'Review distributed caching',
-          category: 'System Design',
-          url: 'https://example.com/caching',
-        },
-      ],
+      agentChecklist: ['Review distributed caching — https://example.com/caching'],
     });
 
     expect(plan.id).toMatch(UUID_REGEX);
-    expect(plan.otherItems[0].id).toMatch(UUID_REGEX);
+    expect(plan.agentChecklist).toEqual([
+      'Review distributed caching — https://example.com/caching',
+    ]);
 
-    // Verify dedicated JSON file exists on disk
     const planFile = path.join(tempDir, 'study-plans', `${plan.id}.json`);
     const rawFile = await fs.readFile(planFile, 'utf-8');
     expect(JSON.parse(rawFile).title).toBe('Google SWE Intern Prep');
 
-    // Add p2, update why and dueDate
     const withP2 = await store.updateStudyPlan(plan.id, {
       addProblemId: p2.id,
       why: 'Updated focus: graphs + BFS/DFS',
@@ -109,19 +132,16 @@ describe('LocalStore', () => {
     expect(withP2.why).toBe('Updated focus: graphs + BFS/DFS');
     expect(withP2.dueDate).toBe('2027-01-20');
 
-    // Remove p1
     const withoutP1 = await store.updateStudyPlan(plan.id, {
       removeProblemId: p1.id,
     });
     expect(withoutP1.problemIds).toEqual([p2.id]);
 
-    // Single source of truth: toggling solved on p2 updates what the study plan sees
     await store.updateProblem(p2.id, { solved: true });
     const problems = await store.getProblems();
     const fetchedPlan = await store.getStudyPlan(plan.id);
     expect(problems[fetchedPlan.problemIds[0]].solved).toBe(true);
 
-    // Delete study plan file
     await store.deleteStudyPlan(plan.id);
     await expect(store.getStudyPlan(plan.id)).rejects.toThrow(StoreError);
   });
@@ -153,14 +173,18 @@ describe('LocalStore', () => {
     const fixedId = '11111111-1111-5111-8111-111111111111';
     const p1 = await store.createProblem({
       id: fixedId,
+      leetcodeNumber: 1,
       title: 'Two Sum',
       url: 'https://leetcode.com/problems/two-sum/',
+      difficulty: 'Easy',
     });
     await expect(
       store.createProblem({
         id: fixedId,
+        leetcodeNumber: 2,
         title: 'Overwrite Attempt',
         url: 'https://leetcode.com/problems/other/',
+        difficulty: 'Medium',
       }),
     ).rejects.toMatchObject({ statusCode: 409 });
 

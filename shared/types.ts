@@ -1,11 +1,20 @@
 export type Difficulty = 'Easy' | 'Medium' | 'Hard';
 
+export function defaultDueDate(from: Date = new Date()): string {
+  const d = new Date(from);
+  d.setDate(d.getDate() + 7);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export interface Problem {
   id: string;
-  leetcodeNumber?: number;
+  leetcodeNumber: number;
   title: string;
   url: string;
-  difficulty?: Difficulty;
+  difficulty: Difficulty;
   topics: string[];
   companies: string[];
   solved: boolean;
@@ -18,10 +27,10 @@ export type ProblemsMap = Record<string, Problem>;
 
 export interface CreateProblemInput {
   id?: string;
-  leetcodeNumber?: number;
+  leetcodeNumber: number;
   title: string;
   url: string;
-  difficulty?: Difficulty;
+  difficulty: Difficulty;
   topics?: string[];
   companies?: string[];
   solved?: boolean;
@@ -29,31 +38,7 @@ export interface CreateProblemInput {
   notes?: string;
 }
 
-export interface UpdateProblemInput {
-  leetcodeNumber?: number | null;
-  title?: string;
-  url?: string;
-  difficulty?: Difficulty | null;
-  topics?: string[];
-  companies?: string[];
-  solved?: boolean;
-  revise?: boolean;
-  notes?: string;
-}
-
-export interface StudyPlanItem {
-  id: string;
-  title: string;
-  url?: string;
-  category?: string;
-  notes?: string;
-  done: boolean;
-}
-
-export type StudyPlanItemInput = Omit<StudyPlanItem, 'id' | 'done'> & {
-  id?: string;
-  done?: boolean;
-};
+export type UpdateProblemInput = Partial<Omit<Problem, 'id' | 'updatedAt'>>;
 
 export interface StudyPlan {
   id: string;
@@ -62,9 +47,9 @@ export interface StudyPlan {
   why: string;
   researchSummary?: string;
   searchQueries?: string[];
-  dueDate: string | null;
+  dueDate: string;
   problemIds: string[];
-  otherItems: StudyPlanItem[];
+  agentChecklist: string[];
   updatedAt: string;
 }
 
@@ -74,20 +59,20 @@ export interface CreateStudyPlanInput {
   why?: string;
   researchSummary?: string;
   searchQueries?: string[];
-  dueDate?: string | null;
+  dueDate?: string;
   problemIds?: string[];
-  otherItems?: StudyPlanItemInput[];
+  agentChecklist?: string[];
 }
 
 export interface UpdateStudyPlanInput {
   title?: string;
   targetCompany?: string;
   why?: string;
-  dueDate?: string | null;
+  dueDate?: string;
   problemIds?: string[];
   addProblemId?: string;
   removeProblemId?: string;
-  otherItems?: StudyPlanItemInput[];
+  agentChecklist?: string[];
 }
 
 export type CliProviderId = 'antigravity' | 'codex';
@@ -136,53 +121,6 @@ export interface CliRunRequest {
   customInstructions?: string;
 }
 
-export interface ProposedProblem {
-  leetcodeNumber?: number | null;
-  title: string;
-  url: string;
-  difficulty?: Difficulty | null;
-  topics?: string[] | null;
-  companies?: string[] | null;
-  notes?: string | null;
-}
-
-export interface ProposedStudyPlanItem {
-  title: string;
-  url?: string | null;
-  category?: string | null;
-  notes?: string | null;
-}
-
-export interface ProposedStudyPlan {
-  title: string;
-  targetCompany?: string | null;
-  why: string;
-  researchSummary?: string | null;
-  dueDate?: string | null;
-  problems: ProposedProblem[];
-  otherItems: ProposedStudyPlanItem[];
-}
-
-export interface ProposedProblemUpdate {
-  leetcodeNumber?: number | null;
-  title?: string | null;
-  url?: string | null;
-  difficulty?: Difficulty | null;
-  addTopics?: string[] | null;
-  addCompanies?: string[] | null;
-  solved?: boolean | null;
-  revise?: boolean | null;
-  appendNotes?: string | null;
-}
-
-export interface ProposedFreeformActions {
-  summary: string;
-  researchSummary?: string | null;
-  addProblems?: ProposedProblem[] | null;
-  updateProblems?: ProposedProblemUpdate[] | null;
-  createStudyPlan?: ProposedStudyPlan | null;
-}
-
 export interface ApplyProposalResult {
   summary: string;
   createdProblemIds: string[];
@@ -201,5 +139,5 @@ export type CliStreamEvent =
   | { type: 'stdout'; chunk: string }
   | { type: 'stderr'; chunk: string }
   | ({ type: 'applied' } & ApplyProposalResult)
-  | { type: 'done'; exitCode: number | null; signal: string | null }
+  | { type: 'done'; exitCode?: number; signal?: string }
   | { type: 'error'; message: string };

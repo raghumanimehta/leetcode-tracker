@@ -8,10 +8,10 @@ import { PassThrough, Readable } from 'node:stream';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CliStreamEvent, Problem, ProblemsMap, StudyPlan } from '../shared/types';
-import { localApiPlugin } from './apiPlugin';
-import { CliRunner } from './cliRunner';
-import { deterministicUuid } from './planApplier';
-import { LocalStore } from './store';
+import { localApiPlugin } from '../server/apiPlugin';
+import { CliRunner } from '../server/cliRunner';
+import { deterministicUuid } from '../server/planApplier';
+import { LocalStore } from '../server/store';
 
 interface TestResponse {
   status: number;
@@ -134,10 +134,24 @@ describe('localApiPlugin HTTP & CLI routes', () => {
                     researchSummary: 'Researched Google rounds.',
                     dueDate: '2027-03-01',
                     problems: [
-                      { leetcodeNumber: 1, title: 'Two Sum', url: 'https://leetcode.com/problems/two-sum/' },
-                      { leetcodeNumber: 200, title: 'Number of Islands', url: 'https://leetcode.com/problems/number-of-islands/', difficulty: 'Medium' },
+                      {
+                        leetcodeNumber: 1,
+                        title: 'Two Sum',
+                        url: 'https://leetcode.com/problems/two-sum/',
+                        difficulty: 'Easy',
+                        topics: ['Array'],
+                        companies: ['Google'],
+                      },
+                      {
+                        leetcodeNumber: 200,
+                        title: 'Number of Islands',
+                        url: 'https://leetcode.com/problems/number-of-islands/',
+                        difficulty: 'Medium',
+                        topics: ['BFS'],
+                        companies: ['Google'],
+                      },
                     ],
-                    otherItems: [{ title: 'STAR prep', category: 'Behavioral' }],
+                    agentChecklist: ['STAR behavioral prep'],
                   },
                 },
               })}\n`,
@@ -172,8 +186,7 @@ describe('localApiPlugin HTTP & CLI routes', () => {
                         companies: ['Meta'],
                       },
                     ],
-                    updateProblems: null,
-                    createStudyPlan: null,
+                    updateProblems: [],
                   }),
                 },
               })}\n`,
@@ -245,7 +258,7 @@ describe('localApiPlugin HTTP & CLI routes', () => {
     const res = await dispatch(server, 'GET', '/api/study-plans');
     expect(res.status).toBe(200);
     expect(res.body).toEqual([
-      expect.objectContaining({ id: validId, title: 'Partial Plan', why: '', otherItems: [] }),
+      expect.objectContaining({ id: validId, title: 'Partial Plan', why: '', agentChecklist: [] }),
     ]);
   });
 
@@ -262,6 +275,7 @@ describe('localApiPlugin HTTP & CLI routes', () => {
       leetcodeNumber: 1,
       title: 'Two Sum',
       url: 'https://leetcode.com/problems/two-sum/',
+      difficulty: 'Easy',
       solved: true,
     });
     const twoSumId = (seeded.body as Problem).id;

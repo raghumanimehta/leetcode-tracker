@@ -6,9 +6,9 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CliStreamEvent } from '../shared/types';
-import { buildCliPrompt, CliRunner, getCliProviderConfigs } from './cliRunner';
-import { deterministicUuid } from './planApplier';
-import { LocalStore } from './store';
+import { buildCliPrompt, CliRunner, getCliProviderConfigs } from '../server/cliRunner';
+import { deterministicUuid } from '../server/planApplier';
+import { LocalStore } from '../server/store';
 
 interface MockChild extends EventEmitter {
   stdout: PassThrough;
@@ -45,6 +45,7 @@ describe('buildCliPrompt & getCliProviderConfigs', () => {
         leetcodeNumber: 1,
         title: 'Two Sum',
         url: 'https://leetcode.com/problems/two-sum/',
+        difficulty: 'Easy' as const,
         topics: ['Array'],
         companies: [],
         solved: true,
@@ -62,7 +63,7 @@ describe('buildCliPrompt & getCliProviderConfigs', () => {
     expect(agyPrompt).not.toContain('AGENT.md');
     expect(agyPrompt).toContain('NOT solved yet');
     expect(agyPrompt).toContain('Max 10 problems');
-    expect(agyPrompt).toContain('LC #1 Two Sum (solved)');
+    expect(agyPrompt).toContain('LC #1 Two Sum [Easy] (solved)');
 
     const free = buildCliPrompt(
       { mode: 'freeform', prompt: 'Add 5 DP problems', customInstructions: '  ' },
@@ -70,6 +71,8 @@ describe('buildCliPrompt & getCliProviderConfigs', () => {
     );
     expect(free).toContain('Add 5 DP problems');
     expect(free).toContain('Do NOT edit files or run shell commands');
+    expect(free).toContain('"unchanged"');
+    expect(free).not.toContain('study plan');
     expect(free).not.toContain('Additional custom instructions');
   });
 
@@ -141,6 +144,7 @@ describe('CliRunner', () => {
       leetcodeNumber: 200,
       title: 'Number of Islands',
       url: 'https://leetcode.com/problems/number-of-islands/',
+      difficulty: 'Medium',
       solved: true,
     });
 
@@ -180,10 +184,24 @@ describe('CliRunner', () => {
           researchSummary: 'Found emphasis on parsing and graphs.',
           dueDate: '2027-02-01',
           problems: [
-            { leetcodeNumber: 200, title: 'Number of Islands', url: 'https://leetcode.com/problems/number-of-islands/' },
-            { leetcodeNumber: 2483, title: 'Minimum Penalty for a Shop', url: 'https://leetcode.com/problems/minimum-penalty-for-a-shop/', difficulty: 'Medium' },
+            {
+              leetcodeNumber: 200,
+              title: 'Number of Islands',
+              url: 'https://leetcode.com/problems/number-of-islands/',
+              difficulty: 'Medium',
+              topics: ['BFS'],
+              companies: ['Stripe'],
+            },
+            {
+              leetcodeNumber: 2483,
+              title: 'Minimum Penalty for a Shop',
+              url: 'https://leetcode.com/problems/minimum-penalty-for-a-shop/',
+              difficulty: 'Medium',
+              topics: ['Prefix Sum'],
+              companies: ['Stripe'],
+            },
           ],
-          otherItems: [],
+          agentChecklist: [],
         },
       },
     });
@@ -218,6 +236,7 @@ describe('CliRunner', () => {
       leetcodeNumber: 1,
       title: 'Two Sum',
       url: 'https://leetcode.com/problems/two-sum/',
+      difficulty: 'Easy',
       solved: true,
     });
 
@@ -308,7 +327,7 @@ describe('CliRunner', () => {
             targetCompany: 'Stripe',
             why: 'Practical string & state problems',
             researchSummary: 'Stripe emphasizes practical parsing and clean APIs.',
-            dueDate: null,
+            dueDate: '',
             problems: [
               {
                 leetcodeNumber: 1,
@@ -323,11 +342,11 @@ describe('CliRunner', () => {
                 title: 'Minimum Penalty for a Shop',
                 url: 'https://leetcode.com/problems/minimum-penalty-for-a-shop/',
                 difficulty: 'Medium',
-                topics: null,
+                topics: [],
                 companies: ['Stripe'],
               },
             ],
-            otherItems: [{ title: 'HTTP log parser drill', url: null, category: 'Practical', notes: null }],
+            agentChecklist: ['HTTP log parser drill'],
           }),
         },
       }),

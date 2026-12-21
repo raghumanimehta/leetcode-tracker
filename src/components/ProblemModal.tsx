@@ -28,12 +28,12 @@ export function ProblemModal({
   onUpdate,
 }: ProblemModalProps) {
   const [leetcodeNumber, setLeetcodeNumber] = useState(
-    initial?.leetcodeNumber ? String(initial.leetcodeNumber) : '',
+    initial ? String(initial.leetcodeNumber) : '',
   );
   const [title, setTitle] = useState(initial?.title ?? '');
   const [url, setUrl] = useState(initial?.url ?? '');
-  const [difficulty, setDifficulty] = useState<Difficulty | ''>(
-    initial?.difficulty ?? '',
+  const [difficulty, setDifficulty] = useState<Difficulty>(
+    initial?.difficulty ?? 'Medium',
   );
   const [topics, setTopics] = useState(initial?.topics.join(', ') ?? '');
   const [companies, setCompanies] = useState(
@@ -52,40 +52,26 @@ export function ProblemModal({
     setSaving(true);
 
     try {
-      const parsedNum = leetcodeNumber.trim()
-        ? Number(leetcodeNumber.trim())
-        : undefined;
-      if (
-        parsedNum !== undefined &&
-        (!Number.isInteger(parsedNum) || parsedNum <= 0)
-      ) {
+      const parsedNum = Number(leetcodeNumber.trim());
+      if (!leetcodeNumber.trim() || !Number.isInteger(parsedNum) || parsedNum <= 0) {
         throw new Error('LeetCode # must be a positive whole number');
       }
 
+      const payload = {
+        leetcodeNumber: parsedNum,
+        title: title.trim(),
+        url: url.trim(),
+        difficulty,
+        topics: parseCsv(topics),
+        companies: parseCsv(companies),
+        notes,
+        solved,
+        revise,
+      };
       if (initial) {
-        await onUpdate(initial.id, {
-          leetcodeNumber: parsedNum ?? null,
-          title: title.trim(),
-          url: url.trim(),
-          difficulty: difficulty || null,
-          topics: parseCsv(topics),
-          companies: parseCsv(companies),
-          notes,
-          solved,
-          revise,
-        });
+        await onUpdate(initial.id, payload);
       } else {
-        await onCreate({
-          leetcodeNumber: parsedNum,
-          title: title.trim(),
-          url: url.trim(),
-          difficulty: difficulty || undefined,
-          topics: parseCsv(topics),
-          companies: parseCsv(companies),
-          notes,
-          solved,
-          revise,
-        });
+        await onCreate(payload);
       }
       onClose();
     } catch (err) {
@@ -120,12 +106,13 @@ export function ProblemModal({
         <form className="form-grid" onSubmit={handleSubmit}>
           <div className="form-row">
             <div className="field">
-              <label htmlFor="lc-num">LeetCode #</label>
+              <label htmlFor="lc-num">LeetCode # *</label>
               <input
                 id="lc-num"
                 className="input"
                 type="number"
                 min={1}
+                required
                 placeholder="e.g. 146"
                 value={leetcodeNumber}
                 onChange={(e) => setLeetcodeNumber(e.target.value)}
@@ -133,14 +120,14 @@ export function ProblemModal({
             </div>
 
             <div className="field">
-              <label htmlFor="difficulty">Difficulty</label>
+              <label htmlFor="difficulty">Difficulty *</label>
               <select
                 id="difficulty"
                 className="select"
+                required
                 value={difficulty}
-                onChange={(e) => setDifficulty(e.target.value as Difficulty | '')}
+                onChange={(e) => setDifficulty(e.target.value as Difficulty)}
               >
-                <option value="">Unspecified</option>
                 <option value="Easy">Easy</option>
                 <option value="Medium">Medium</option>
                 <option value="Hard">Hard</option>

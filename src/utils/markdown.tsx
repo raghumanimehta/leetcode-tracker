@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 function renderInline(text: string): ReactNode[] {
   const parts: ReactNode[] = [];
   const tokenRegex =
-    /(`[^`]+`|\*\*(?:(?!\*\*).)+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\))/g;
+    /(`[^`]+`|\*\*(?:(?!\*\*).)+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\)|https?:\/\/[^\s<>)]+)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -28,6 +28,15 @@ function renderInline(text: string): ReactNode[] {
       } else {
         parts.push(token);
       }
+    } else if (/^https?:\/\//.test(token)) {
+      const url = token.replace(/[.,;:!?]+$/, '');
+      const trailing = token.slice(url.length);
+      parts.push(
+        <a key={key++} href={url} target="_blank" rel="noreferrer">
+          {url}
+        </a>,
+      );
+      if (trailing) parts.push(trailing);
     }
     lastIndex = match.index + token.length;
   }

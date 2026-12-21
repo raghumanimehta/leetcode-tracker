@@ -12,14 +12,14 @@ import {
   type CliStreamEvent,
   type CliTaskMode,
   type ProblemsMap,
-  type ProposedFreeformActions,
-  type ProposedStudyPlan,
 } from '../shared/types';
 import {
   applyFreeformActionsProposal,
   applyStudyPlanProposal,
   FREEFORM_ACTIONS_JSON_SCHEMA,
   STUDY_PLAN_JSON_SCHEMA,
+  type ProposedFreeformActions,
+  type ProposedStudyPlan,
 } from './planApplier';
 import { LocalStore, StoreError } from './store';
 
@@ -127,12 +127,10 @@ function formatExistingProblemsContext(problems?: ProblemsMap): string {
   if (entries.length === 0) return '';
 
   const lines = entries.map((p) => {
-    const num = p.leetcodeNumber ? `LC #${p.leetcodeNumber} ` : '';
-    const diff = p.difficulty ? ` [${p.difficulty}]` : '';
     const flags = [p.solved && 'solved', p.revise && 'revise'].filter(Boolean);
     const status = flags.length ? ` (${flags.join(', ')})` : '';
     const topics = p.topics.length ? ` — topics: ${p.topics.join(', ')}` : '';
-    return `- ${num}${p.title}${diff}${status}${topics}`;
+    return `- LC #${p.leetcodeNumber} ${p.title} [${p.difficulty}]${status}${topics}`;
   });
   return [
     'Existing tracked problems (context only — include only if genuinely relevant, especially revise items; prioritize discovering the best problems for this role):',
@@ -194,9 +192,9 @@ export function buildCliPrompt(
         ...details,
         '',
         'Guidelines:',
-        '- Include accurate LeetCode problem numbers, titles, canonical https://leetcode.com/problems/<slug>/ URLs, difficulties (Easy/Medium/Hard), topics, and actual known companies that ask each problem. Do NOT add default notes on LeetCode problems — leave problem notes empty for the user.',
-        '- Provide a clear, actionable `why` explaining the prep strategy and relevant non-LeetCode `otherItems` (e.g., system design, behavioral, language fundamentals).',
-        '- In `researchSummary`, concisely summarize what you researched and found about this company/role interview process and coding patterns, and explain how you arrived at this specific set of problems and prep items. Refer to problems as `LC #<number>` and title — never mention internal UUIDs.',
+        '- Include accurate LeetCode problem numbers (positive integers), titles, canonical https://leetcode.com/problems/<slug>/ URLs, difficulties (Easy/Medium/Hard), topics, and actual known companies that ask each problem.',
+        '- Provide a clear, actionable `why` explaining the prep strategy, a `dueDate` in YYYY-MM-DD format (or empty string "" to default to 7 days from today), and a concise `agentChecklist` of supplementary study bullet strings (you may include helpful reference URLs inline). Use "" or [] for empty fields.',
+        '- In `researchSummary`, concisely summarize what you researched and found about this company/role interview process and coding patterns, and explain how you arrived at this specific set of problems and checklist items. Refer to problems as `LC #<number>` and title — never mention internal UUIDs.',
       ].join('\n'),
     );
   } else {
@@ -207,11 +205,12 @@ export function buildCliPrompt(
 
     sections.push(
       [
-        'You are a technical interview prep assistant helping manage a LeetCode tracker.',
+        'You are a technical interview prep assistant helping quickly add or update tracked LeetCode problems.',
         'Research and explore high-signal LeetCode problems as needed (use web search if helpful). Do NOT limit yourself to already-tracked problems when asked to discover or add problems.',
         '',
         'Do NOT edit files or run shell commands. Return only the structured JSON matching the provided schema — the backend will deterministically reconcile problems, generate UUIDs, and save changes.',
-        'In `researchSummary`, briefly explain what you researched and how you arrived at your chosen additions, updates, or study plan.',
+        'For `updateProblems`, use `"unchanged"` for `difficulty`, `solved`, or `revise` when you do not want to modify that field, and use `""` or `[]` for empty strings/arrays.',
+        'In `researchSummary`, briefly explain what you researched and how you arrived at your chosen additions or updates.',
         '',
         'User request:',
         prompt,
@@ -662,7 +661,7 @@ export class CliRunner {
           scheduleForceKill();
           cleanup(false);
           void removeSchemaFile().finally(() => {
-            onEvent({ type: 'done', exitCode: null, signal: 'SIGTERM' });
+            onEvent({ type: 'done', signal: 'SIGTERM' });
             resolve();
           });
         }, this.timeoutMs);
@@ -692,7 +691,7 @@ export class CliRunner {
         cleanup(true);
         void removeSchemaFile().finally(() => {
           onEvent({ type: 'error', message: err.message });
-          onEvent({ type: 'done', exitCode: null, signal: null });
+          onEvent({ type: 'done' });
           resolve();
         });
       });
@@ -760,8 +759,8 @@ export class CliRunner {
           await removeSchemaFile();
           onEvent({
             type: 'done',
-            exitCode: exitCode ?? null,
-            signal: signal ?? null,
+            ...(exitCode !== null ? { exitCode } : {}),
+            ...(signal !== null ? { signal } : {}),
           });
           resolve();
         }

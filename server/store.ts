@@ -1,17 +1,16 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type {
-  CreateProblemInput,
-  CreateStudyPlanInput,
-  Difficulty,
-  Problem,
-  ProblemsMap,
-  StudyPlan,
-  StudyPlanItem,
-  StudyPlanItemInput,
-  UpdateProblemInput,
-  UpdateStudyPlanInput,
+import {
+  defaultDueDate,
+  type CreateProblemInput,
+  type CreateStudyPlanInput,
+  type Difficulty,
+  type Problem,
+  type ProblemsMap,
+  type StudyPlan,
+  type UpdateProblemInput,
+  type UpdateStudyPlanInput,
 } from '../shared/types';
 
 const UUID_REGEX =
@@ -56,12 +55,12 @@ export function normalizeStringArray(values?: unknown): string[] {
   return out;
 }
 
-function normalizeDueDate(value: unknown): string | null {
-  if (value == null) return null;
+function resolveDueDate(value: unknown): string {
+  if (value === undefined) return defaultDueDate();
   if (typeof value !== 'string') {
-    throw new StoreError(400, 'dueDate must be a string or null');
+    throw new StoreError(400, 'dueDate must be a date string');
   }
-  return value.trim() || null;
+  return value.trim() || defaultDueDate();
 }
 
 export function trimOrUndefined(value: unknown): string | undefined {
@@ -70,39 +69,13 @@ export function trimOrUndefined(value: unknown): string | undefined {
   return trimmed || undefined;
 }
 
-function normalizeStudyPlanItems(items?: unknown): StudyPlanItem[] {
-  if (items == null) return [];
-  if (!Array.isArray(items)) {
-    throw new StoreError(400, 'otherItems must be an array');
-  }
-  return items.map((raw) => {
-    const item = raw as StudyPlanItemInput;
-    const title = trimOrUndefined(item?.title);
-    if (!title) {
-      throw new StoreError(400, 'Each study plan item must have a non-empty title');
-    }
-    if (item.id) assertUuid(item.id, 'study plan item ID');
-
-    const normalized: StudyPlanItem = {
-      id: item.id ?? crypto.randomUUID(),
-      title,
-      done: Boolean(item.done),
-    };
-    const url = trimOrUndefined(item.url);
-    const category = trimOrUndefined(item.category);
-    const notes = trimOrUndefined(item.notes);
-    if (url) normalized.url = url;
-    if (category) normalized.category = category;
-    if (notes) normalized.notes = notes;
-    return normalized;
-  });
-}
-
 function normalizeProblemRecord(fallbackId: string, raw: Partial<Problem>): Problem {
-  const problem: Problem = {
+  return {
     id: trimOrUndefined(raw.id) ?? fallbackId,
+    leetcodeNumber: isValidLeetCodeNumber(raw.leetcodeNumber) ? raw.leetcodeNumber : 0,
     title: typeof raw.title === 'string' ? raw.title : '',
     url: typeof raw.url === 'string' ? raw.url : '',
+    difficulty: isValidDifficulty(raw.difficulty) ? raw.difficulty : 'Medium',
     topics: Array.isArray(raw.topics)
       ? raw.topics.filter((v): v is string => typeof v === 'string')
       : [],
@@ -114,47 +87,21 @@ function normalizeProblemRecord(fallbackId: string, raw: Partial<Problem>): Prob
     notes: typeof raw.notes === 'string' ? raw.notes : '',
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
   };
-  if (isValidLeetCodeNumber(raw.leetcodeNumber)) {
-    problem.leetcodeNumber = raw.leetcodeNumber;
-  }
-  if (isValidDifficulty(raw.difficulty)) {
-    problem.difficulty = raw.difficulty;
-  }
-  return problem;
 }
 
 function normalizeStudyPlanRecord(raw: Partial<StudyPlan>, fallbackId: string): StudyPlan {
-  const otherItems: StudyPlanItem[] = [];
-  if (Array.isArray(raw.otherItems)) {
-    for (const item of raw.otherItems) {
-      const normalized: StudyPlanItem = {
-        id:
-          typeof item?.id === 'string' && UUID_REGEX.test(item.id)
-            ? item.id
-            : crypto.randomUUID(),
-        title: typeof item?.title === 'string' ? item.title : '',
-        done: Boolean(item?.done),
-      };
-      const url = trimOrUndefined(item?.url);
-      const category = trimOrUndefined(item?.category);
-      const notes = trimOrUndefined(item?.notes);
-      if (url) normalized.url = url;
-      if (category) normalized.category = category;
-      if (notes) normalized.notes = notes;
-      otherItems.push(normalized);
-    }
-  }
-
   const plan: StudyPlan = {
     id: typeof raw.id === 'string' && UUID_REGEX.test(raw.id) ? raw.id : fallbackId,
     title: typeof raw.title === 'string' ? raw.title : '',
     targetCompany: typeof raw.targetCompany === 'string' ? raw.targetCompany : '',
     why: typeof raw.why === 'string' ? raw.why : '',
-    dueDate: trimOrUndefined(raw.dueDate) ?? null,
+    dueDate: trimOrUndefined(raw.dueDate) ?? defaultDueDate(),
     problemIds: Array.isArray(raw.problemIds)
       ? raw.problemIds.filter((v): v is string => typeof v === 'string')
       : [],
-    otherItems,
+    agentChecklist: Array.isArray(raw.agentChecklist)
+      ? normalizeStringArray(raw.agentChecklist)
+      : [],
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
   };
   const researchSummary = trimOrUndefined(raw.researchSummary);
@@ -253,10 +200,10 @@ export class LocalStore {
     if (!title) throw new StoreError(400, 'Problem title is required');
     if (!url) throw new StoreError(400, 'Problem url is required');
     if (input.id !== undefined) assertUuid(input.id, 'problem ID');
-    if (input.leetcodeNumber !== undefined && !isValidLeetCodeNumber(input.leetcodeNumber)) {
+    if (!isValidLeetCodeNumber(input.leetcodeNumber)) {
       throw new StoreError(400, 'leetcodeNumber must be a positive integer');
     }
-    if (input.difficulty !== undefined && !isValidDifficulty(input.difficulty)) {
+    if (!isValidDifficulty(input.difficulty)) {
       throw new StoreError(400, 'difficulty must be "Easy", "Medium", or "Hard"');
     }
     if (input.notes !== undefined && typeof input.notes !== 'string') {
@@ -273,8 +220,10 @@ export class LocalStore {
 
       const problem: Problem = {
         id,
+        leetcodeNumber: input.leetcodeNumber,
         title,
         url,
+        difficulty: input.difficulty,
         topics,
         companies,
         solved: Boolean(input.solved),
@@ -282,12 +231,6 @@ export class LocalStore {
         notes: input.notes ?? '',
         updatedAt: new Date().toISOString(),
       };
-      if (input.leetcodeNumber !== undefined) {
-        problem.leetcodeNumber = input.leetcodeNumber;
-      }
-      if (input.difficulty !== undefined) {
-        problem.difficulty = input.difficulty;
-      }
       problems[id] = problem;
       await writeJsonAtomic(this.problemsFile, problems);
       return problem;
@@ -312,17 +255,13 @@ export class LocalStore {
         if (!url) throw new StoreError(400, 'Problem url cannot be empty');
         updated.url = url;
       }
-      if (patch.leetcodeNumber === null) {
-        delete updated.leetcodeNumber;
-      } else if (patch.leetcodeNumber !== undefined) {
+      if (patch.leetcodeNumber !== undefined) {
         if (!isValidLeetCodeNumber(patch.leetcodeNumber)) {
           throw new StoreError(400, 'leetcodeNumber must be a positive integer');
         }
         updated.leetcodeNumber = patch.leetcodeNumber;
       }
-      if (patch.difficulty === null) {
-        delete updated.difficulty;
-      } else if (patch.difficulty !== undefined) {
+      if (patch.difficulty !== undefined) {
         if (!isValidDifficulty(patch.difficulty)) {
           throw new StoreError(400, 'difficulty must be "Easy", "Medium", or "Hard"');
         }
@@ -417,9 +356,9 @@ export class LocalStore {
       title,
       targetCompany: trimOrUndefined(input.targetCompany) ?? '',
       why: typeof input.why === 'string' ? input.why : '',
-      dueDate: normalizeDueDate(input.dueDate),
+      dueDate: resolveDueDate(input.dueDate),
       problemIds: this.validateProblemIds(input.problemIds),
-      otherItems: normalizeStudyPlanItems(input.otherItems),
+      agentChecklist: normalizeStringArray(input.agentChecklist),
       updatedAt: new Date().toISOString(),
     };
     if (researchSummary) plan.researchSummary = researchSummary;
@@ -451,7 +390,11 @@ export class LocalStore {
         if (typeof patch.why !== 'string') throw new StoreError(400, 'why must be a string');
         updated.why = patch.why;
       }
-      if (patch.dueDate !== undefined) updated.dueDate = normalizeDueDate(patch.dueDate);
+      if (patch.dueDate !== undefined) {
+        const dueDate = trimOrUndefined(patch.dueDate);
+        if (!dueDate) throw new StoreError(400, 'dueDate cannot be empty');
+        updated.dueDate = dueDate;
+      }
       if (patch.problemIds !== undefined) updated.problemIds = this.validateProblemIds(patch.problemIds);
       if (patch.addProblemId !== undefined) {
         assertUuid(patch.addProblemId, 'addProblemId');
@@ -463,8 +406,8 @@ export class LocalStore {
         assertUuid(patch.removeProblemId, 'removeProblemId');
         updated.problemIds = updated.problemIds.filter((pid) => pid !== patch.removeProblemId);
       }
-      if (patch.otherItems !== undefined) {
-        updated.otherItems = normalizeStudyPlanItems(patch.otherItems);
+      if (patch.agentChecklist !== undefined) {
+        updated.agentChecklist = normalizeStringArray(patch.agentChecklist);
       }
 
       updated.updatedAt = new Date().toISOString();

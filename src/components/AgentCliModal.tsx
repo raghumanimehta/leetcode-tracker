@@ -127,7 +127,7 @@ export function AgentCliModal({
     );
 
     let doneSeen = false;
-    let exitCode: number | null = null;
+    let exitCode: number | undefined;
     let streamError: string | null = null;
     let appliedResult: ApplyProposalResult | null = null;
     const liveQueries: string[] = [];
